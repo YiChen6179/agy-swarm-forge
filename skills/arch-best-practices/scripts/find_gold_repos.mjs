@@ -1,52 +1,39 @@
 #!/usr/bin/env node
 /**
  * find_gold_repos.mjs
- * High-signal GitHub open-source exemplar finder for engineering best practices.
- * Filters out tutorial/demo/awesome-list noise and ranks actively maintained,
- * production-grade repositories so agents study real battle-tested architectures.
- *
- * Usage:
- *   node find_gold_repos.mjs "<keywords>" [--lang=TypeScript] [--limit=6]
+ * Queries GitHub API for high-signal, actively maintained production repositories
+ * while filtering out awesome-lists, tutorials, demos, starters, and stale repos.
+ * Usage: node find_gold_repos.mjs "<keywords>" [--lang=Java|Go|Python|TypeScript] [--limit=6]
  */
-
-import { execFileSync } from 'node:child_process';
 
 const args = process.argv.slice(2);
 const queryParts = [];
-let lang = 'TypeScript';
+let lang = '';
 let limit = 6;
 
 for (const arg of args) {
-  if (arg.startsWith('--lang=')) lang = arg.slice('--lang='.length);
+  if (arg.startsWith('--lang=')) lang = arg.slice('--lang='.length).trim();
   else if (arg.startsWith('--limit=')) limit = Math.max(1, Math.min(15, Number(arg.slice('--limit='.length)) || 6));
   else queryParts.push(arg);
 }
 
 const rawQuery = queryParts.join(' ').trim();
 if (!rawQuery) {
-  console.error('Usage: node find_gold_repos.mjs "<domain or pattern keywords>" [--lang=TypeScript] [--limit=6]');
+  console.error('Usage: node find_gold_repos.mjs "<domain or pattern keywords>" [--lang=Java] [--limit=6]');
   process.exit(1);
 }
 
 function resolveGitHubToken() {
-  for (const key of ['GITHUB_TOKEN', 'GH_TOKEN', 'GITHUBT_ACCESS_TOKEN_AGY', 'GITHUB_ACCESS_TOKEN_AGY']) {
+  for (const key of ['GITHUB_TOKEN', 'GH_TOKEN', 'GITHUB_ACCESS_TOKEN']) {
     if (process.env[key]) return process.env[key].trim();
   }
-  try {
-    const out = execFileSync('fish', ['-c', 'printf "%s" "$GITHUBT_ACCESS_TOKEN_AGY"'], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-      timeout: 1500
-    }).trim();
-    if (out) return out;
-  } catch {}
   return '';
 }
 
 const token = resolveGitHubToken();
 const headers = {
   'Accept': 'application/vnd.github+json',
-  'User-Agent': 'agy-swarm-forge-gold-miner/1.2'
+  'User-Agent': 'agy-swarm-forge-gold-miner/2.0'
 };
 if (token) headers['Authorization'] = `Bearer ${token}`;
 
@@ -57,6 +44,10 @@ const SLOP_NAME_RE = /(^awesome-|-awesome$|-tutorial|-demo$|-starter$|-boilerpla
 const SLOP_DESC_RE = /\b(awesome list|curated list|tutorial series|youtube tutorial|udemy|bootcamp|homework|my first|practice repo)\b/i;
 
 const KNOWN_GOLD_ORGS = new Set([
+  // Multi-language production engineering orgs
+  'spring-projects', 'apache', 'netflix', 'square', 'golang', 'kubernetes',
+  'tiangolo', 'pydantic', 'tokio-rs', 'hashicorp',
+  // TypeScript / Web ecosystem orgs
   'vercel', 'supabase', 'drizzle-team', 'honojs', 'calcom', 'dubinc',
   'triggerdotdev', 'medusajs', 'makeplane', 'TanStack', 'trpc', 'colinhacks',
   'upstash', 'cloudflare', 'biomejs', 'vitest-dev', 'fastify'
@@ -71,7 +62,8 @@ async function ghGet(url) {
 }
 
 async function main() {
-  const q = `${rawQuery} language:${lang} stars:>=150 pushed:>=${cutoffDate} archived:false`;
+  const langClause = lang ? ` language:${lang}` : '';
+  const q = `${rawQuery}${langClause} stars:>=150 pushed:>=${cutoffDate} archived:false`;
   const searchUrl = `https://api.github.com/search/repositories?q=${encodeURIComponent(q)}&sort=stars&order=desc&per_page=25`;
 
   const data = await ghGet(searchUrl);
@@ -95,6 +87,7 @@ async function main() {
       fullName: repo.full_name,
       url: repo.html_url,
       stars: repo.stargazers_count,
+      language: repo.language || null,
       pushedAt: repo.pushed_at?.slice(0, 10),
       defaultBranch: repo.default_branch,
       topics: (repo.topics || []).slice(0, 6),
@@ -111,7 +104,7 @@ async function main() {
   if (token && top.length > 0) {
     try {
       const repoScope = top.slice(0, 3).map(r => `repo:${r.fullName}`).join(' ');
-      const codeQ = `${rawQuery} ${repoScope} language:${lang}`;
+      const codeQ = `${rawQuery} ${repoScope}${langClause}`;
       const codeUrl = `https://api.github.com/search/code?q=${encodeURIComponent(codeQ)}&per_page=6`;
       const codeData = await ghGet(codeUrl);
       codeHits = (codeData.items || []).map(item => ({
@@ -126,7 +119,7 @@ async function main() {
 
   console.log(JSON.stringify({
     query: rawQuery,
-    language: lang,
+    language: lang || 'any',
     authenticated: Boolean(token),
     totalFiltered: top.length,
     repositories: top,

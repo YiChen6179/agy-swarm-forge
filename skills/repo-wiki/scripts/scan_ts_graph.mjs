@@ -715,7 +715,7 @@ if (!fs.existsSync(patternsPath)) {
   fs.writeFileSync(patternsPath, [
     `# 系统技术约定与复用模式（System Patterns）`,
     ``,
-    `> 待首次任务或 \`ts-repo-wiki\` 技能根据真实代码补全以下核心约定（保持精炼，原位更新）：`,
+    `> 待首次任务或 \`repo-wiki\` 技能根据真实代码补全以下核心约定（保持精炼，原位更新）：`,
     ``,
     `## 1. UI 组件与样式变体规范`,
     `- **基础组件目录**：_待补充_`,

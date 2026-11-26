@@ -1,7 +1,7 @@
 <div align="center">
   <img src="./assets/logo.svg" width="96" height="96" alt="Swarm Forge Logo" />
   <h1>agy-swarm-forge</h1>
-  <p><strong>From "60% Vibe Coding" to "95% Autonomous Delivery": A Heterogeneous Multi-Agent Engineering Methodology Plugin for Google Antigravity &amp; TypeScript</strong></p>
+  <p><strong>From "60% Vibe Coding" to "95% Autonomous Delivery": A Language-Agnostic Heterogeneous Multi-Agent Engineering Methodology Plugin for Google Antigravity</strong></p>
   <p>
     English · <a href="./README.zh-CN.md">简体中文</a>
   </p>
@@ -9,34 +9,75 @@
 
 ---
 
-**`agy-swarm-forge`** is an end-to-end software engineering methodology plugin built for **Google Antigravity** (and compatible with the universal `npx skills` CLI), purpose-built for medium-to-large **TypeScript** full-stack and frontend codebases.
+**`agy-swarm-forge`** (v2.0) is a language-agnostic software engineering methodology plugin built for **Google Antigravity** (and compatible with `npx skills`), supporting **Java (Maven / Gradle), Go, Python, Rust, TypeScript / JavaScript, and polyglot repositories**.
 
-## Why `agy-swarm-forge`?
-
-Modern AI coding agents are capable coders, yet in growing production repositories they routinely stall at **60–70% quality**, leaving developers to babysit the remaining 30%:
-
-1. **Reinventing Components Instead of Extending Variants**: Given a new UI requirement, agents tend to create brand-new components or parallel silos from scratch rather than adding a `variant`, `size`, or `slot` prop to existing primitives.
-2. **Cross-Session Amnesia & Missing Blast-Radius Awareness**: Without a structural codebase graph and persistent architecture wiki, agents lose track of shared hubs and accidentally break upstream callers.
-3. **500-Line Implementation Plan Fatigue**: Dumping walls of internal technical boilerplate for human approval wastes developer attention while still missing critical UX edge states.
-4. **Self-Review Bias & Latency Tradeoffs**: An agent reviewing its own code in the same context window rubber-stamps missing edge cases; conversely, pinning the heaviest frontier reasoning model to the main chat makes everyday interaction sluggish.
+> Forked and generalized from [MICAHFANG/agy-swarm-forge](https://github.com/MICAHFANG/agy-swarm-forge) into a two-layer **Universal Core Kernel (Layer 1) + `.agents/forge.json` Project Profile (Layer 2)** architecture.
 
 ---
 
-## Workflow Architecture
+## Architecture: Layer 1 Kernel + Layer 2 Project Profile
+
+1. **Layer 1 — Language-Agnostic Core Kernel**:
+   - **`rules/AGENTS.md`**: Intent broadcasts, zero bloated technical plans, **Extend-Before-Reinvent** reuse discipline, zero dual-track APIs, and smart tiering / forced-swarm routing.
+   - **`grill-spec`**: Investigates codebase & empirical facts first, then uses `ask_question` (adapted to `projectKind` and `grillFocus`) to lock a 30–60 line `.agents/specs/<slug>.md` contract.
+   - **`swarm-delivery`**: Heterogeneous Swarm orchestration (**Gemini 4 builders + Claude Sonnet/Opus 5.5 adversarial reviewer**) with 6-field `NEVER` briefs, file-ownership isolation, **Two-Tier Bounded Verification**, and a **Max 2-Round `Attack-the-Premise` Circuit Breaker**.
+   - **`strict-review`**: Evidence-backed 100-point rubric (`>= 90` & zero Blocker/Major to pass) reading `.agents/forge.json` guardrails and executing affected-scope build/tests once.
+   - **`repo-wiki`**: Initializes `.agents/forge.json` and maintains incremental in-place semantic memory (`INDEX.md`, `SYSTEM_PATTERNS.md`, `domains/`, `PITFALLS.md` capped at 30 entries). *(For TS/JS repos, `scan_ts_graph.mjs` + offline `graph-viewer.html` remain built-in as an optional booster.)*
+   - **`arch-best-practices`**: Always-applicable `software-architecture.md` (deep modules, unidirectional dependencies, anti-entropy), optional DB/cache/frontend references, and multi-language `find_gold_repos.mjs`.
+
+2. **Layer 2 — `.agents/forge.json` Project Profile**:
+   Generated automatically via `skills/repo-wiki/scripts/init_forge_profile.mjs` (no heavy language-specific packs required). Example for a **Java Multi-Module Maven + Spring Boot** service:
+
+```json
+{
+  "schemaVersion": 1,
+  "projectName": "order-platform",
+  "projectKind": "backend",
+  "languages": ["java"],
+  "frameworks": ["spring-boot", "mybatis"],
+  "infra": ["mysql", "redis"],
+  "buildTool": "maven-multi-module",
+  "grillFocus": [
+    "api-contract",
+    "transaction-boundary",
+    "idempotency",
+    "error-codes",
+    "backward-compatibility"
+  ],
+  "verify": {
+    "authorFastCmd": "mvn test -Dtest={{testClass}} -pl {{module}}",
+    "authorTimeoutSec": 30,
+    "reviewerBuildCmd": "mvn test-compile -pl {{affectedModules}} -am",
+    "reviewerTestCmd": "mvn test -pl {{affectedModules}}",
+    "reviewerTimeoutSec": 90
+  },
+  "reviewGuardrails": [
+    "禁止在 @Transactional 事务内调用 Feign/HTTP 外部接口",
+    "禁止用裸 Map<String, Object> 透传领域对象或直接暴露 DO"
+  ],
+  "optionalScanners": {
+    "tsAstGraph": false
+  }
+}
+```
+
+---
+
+## Workflow Overview
 
 ```mermaid
 flowchart LR
   A["User Request"] --> B{"Smart Tiering"}
-  B -->|"Single-file / <5 min tweak"| C["Fast Path\nCheck Reuse -> Edit -> tsc Check"]
-  B -->|"Multi-file Feature / Refactor / Forced"| D["1. grill-spec\nSilent Repo Scan + Multiple-Choice Interview"]
+  B -->|"Single-file / <5 min tweak"| C["Fast Path\nCheck Reuse -> Edit -> Fast Verify"]
+  B -->|"Multi-file Feature / Refactor / Forced"| D["1. grill-spec\nSilent Scan + Adaptive Interview"]
   D --> E["Lock Concise Spec\n.agents/specs/*.md"]
-  E --> F["2. swarm-delivery\nHeterogeneous Swarm Execution"]
+  E --> F["2. swarm-delivery\nHeterogeneous Swarm Loop"]
   subgraph Swarm["Cross-Family Heterogeneous Swarm Loop"]
-    S1["scout (Gemini 3.8 Flash)\nAST Graph + Arch Best Practices"] --> S2["author-* (Gemini 4 Hydrogen / Neon High)\n6-Field NEVER Brief + Domain-Only Fast Test"]
-    S2 --> S3["reviewer (Claude Sonnet / Opus 5.5 High)\nCross-Family Review + Bounded Tests >= 90"]
+    S1["scout (Gemini 3.8 Flash)\nforge.json + Wiki / rg Blast Radius"] --> S2["author-* (Gemini 4 Hydrogen / Neon High)\n6-Field NEVER Brief + Fast Slice Test"]
+    S2 --> S3["reviewer (Claude Sonnet / Opus 5.5 High)\nCross-Family Review + forge.json Bounded Verify >= 90"]
     S3 -->|"< 90 (Max 2 Rounds)"| S2
     S3 -->|"2-Round Cap Hit: Attack Premise"| H["Model Upgrade or\nSingle-Point User Decision"]
-    S3 -->|">= 90: Merge & Pass"| S4["wiki (Gemini 3.8 Flash)\nAST Graph + Semantic Wiki + PITFALLS.md"]
+    S3 -->|">= 90: Merge & Pass"| S4["wiki (Gemini 3.8 Flash)\nUpdate Wiki + PITFALLS.md (+ Optional TS Graph)"]
   end
   F --> Swarm
   Swarm --> G["Deliver 95% Production-Ready Result"]
@@ -44,65 +85,37 @@ flowchart LR
 
 ---
 
-## What's Inside
-
-| Module | Kind | What It Does |
-| :--- | :---: | :--- |
-| **`rules/AGENTS.md`** | Always-On Rule | Anti-blackbox 1-line intent broadcasts, zero bloated implementation plans, **Variant-over-New-Component** enforcement, and smart tiering / forced-swarm routing |
-| **`ts-repo-wiki`** | Skill + AST Script + Interactive Viewer | Zero external dependencies: uses local `typescript` AST to generate `COMPONENT_INDEX.md`, `MODULE_GRAPH.md`, `graph.json`, and an **offline interactive `graph-viewer.html`** (L1 Module Topology + Circular-Dep Alerts, L2 Blast-Radius Focus, L3 Component Variant Gallery, plus in-chat `generative_ui` support) paired with `PITFALLS.md` |
-| **`arch-best-practices`** | Skill + References + Script | Progressive-disclosure software engineering & stack playbooks (**Software Architecture**, **PostgreSQL + Drizzle**, **Hono + Redis**, **Next.js + Strict TS**) plus `find_gold_repos.mjs` to mine battle-tested production OSS repos instead of tutorial slop |
-| **`grill-spec`** | Skill | Explores codebase & empirical facts *before* asking questions (never asks what code or a quick probe can settle), then uses `ask_question` with `(Recommended)` defaults to lock a concise spec |
-| **`swarm-delivery`** | Skill | Orchestrates heterogeneous Swarms using **6-field `NEVER` briefs**, **Two-Tier Bounded Verification** (authors run domain-local fast tests only; reviewer runs unified affected-scope `tsc` + tests once with hard timeouts), and a **Max 2-Round `Attack-the-Premise` Circuit Breaker** |
-| **`strict-review`** | Skill | Evidence-backed adversarial review rubric scoring **Reuse & Variant Design (25%)**, **Architecture & PGSQL/Redis/Hono Red Lines (25%)**, **UX 4-State Completeness (20%)**, **Type System Discipline (15%)**, and **Bounded Affected Verification (15%)** |
-| **`hooks.json`** | `SessionStart` Hook | Sub-10ms startup check that detects `.agents/wiki/` in the active workspace and injects instant context awareness on turn 1 |
-
----
-
-## Cross-Family Model Matrix (Gemini 4 Builders + Claude 5.5 Reviewers)
-
-Same-family self-review suffers from correlated blind spots: a Gemini model reviewing Gemini-authored code tends to forgive the exact shortcuts it would have taken itself. **`agy-swarm-forge` pairs high-velocity Gemini 4/3.8 builders with orthogonal Claude 5.5 adversarial reviewers** (while also load-balancing across separate quota pools):
+## Cross-Family Model Matrix
 
 | Swarm Role | Pinned Model | Rationale |
 | :--- | :--- | :--- |
 | **`coordinator`** | Active session model (`Gemini 4 Neon` recommended) | Responsive human-facing orchestration; never blocks the chat writing heavy implementation code |
-| **`scout` / `wiki`** | `gemini-3.8-flash-medium` | Ultra-low-latency AST graph scanning, component reuse auditing, and post-merge wiki compilation |
-| **`author-<slice>`** | `gemini-4-hydrogen-high` | 165+ tok/s high-velocity execution for component variant extensions, standard slices, and domain unit tests |
-| **`author-<core>`** | `gemini-4-neon-high` | High-capability workhorse for complex cross-module state flows, PGSQL/Redis concurrency, and core abstractions |
-| **`reviewer`** | **`claude-sonnet-5-5-high`** (default)<br>**`claude-opus-5-5-high`** (high-risk escalation)<br>*(Fallback: `gemini-4-neon-high` / `carbon-high`)* | Cross-architecture adversarial review catches subtle abstraction leaks, SQL anti-patterns, and missing UX states that same-family reviewers overlook; escalates to `Claude Opus 5.5 High` for core hubs, concurrency, or auth/billing |
+| **`scout` / `wiki`** | `gemini-3.8-flash-medium` | Low-latency reuse discovery, `rg`/wiki inspection, and post-merge wiki & `PITFALLS.md` compilation |
+| **`author-<slice>`** | `gemini-4-hydrogen-high` | High-velocity execution for standard slices, extending existing services/components, and fast local tests |
+| **`author-<core>`** | `gemini-4-neon-high` | Workhorse for complex cross-module state, DB transactions, concurrency/locking, and core abstractions |
+| **`reviewer`** | **`claude-sonnet-5-5-high`** (default)<br>**`claude-opus-5-5-high`** (high-risk escalation)<br>*(Fallback: `gemini-4-neon-high` / `carbon-high`)* | Cross-architecture adversarial review catches subtle transaction/concurrency bugs, abstraction leaks, and missing edge states; escalates to `Opus 5.5` for high-impact hubs, concurrency, or auth/billing |
 
 ---
 
 ## Quick Start
 
-### Option 1: Install as a Google Antigravity Global Plugin (Recommended)
-
 ```bash
-git clone https://github.com/MICAHFANG/agy-swarm-forge.git
-cd agy-swarm-forge
-
-# Copy into ~/.gemini/config/plugins/swarm-forge
+# Install into ~/.gemini/config/plugins/swarm-forge
 ./install.sh
 
-# Or symlink for live local customization & development:
+# Or symlink for live local customization:
 ./install.sh --link
 ```
 
-Takes effect automatically on your next conversation turn—no restart required. You can toggle or inspect the plugin anytime under **Skills & Customizations** in Antigravity.
+Takes effect automatically on your next conversation turn—no restart required.
 
-### Option 2: Install Standalone Skills (`npx skills`)
+### Everyday Usage
 
-```bash
-npx skills add MICAHFANG/agy-swarm-forge
-```
-
----
-
-## Everyday Workflow
-
-1. **Bootstrap Existing TypeScript Repos**: Open any TS project and ask:
-   > *"Scan this repo and initialize the `.agents/wiki` component variant index and module dependency graph."*
-2. **Build Features End-to-End**: Describe what you want to build. The agent checks existing component variants first, interviews you on genuine UX branches with `(Recommended)` defaults, and spins up the heterogeneous Swarm automatically.
-3. **Force Swarm Mode Anytime**: Say *"run this with swarm"* or invoke `/swarm-delivery` to force full multi-agent execution and independent adversarial review regardless of task size.
+1. **Initialize Any Repository** (Java / Go / Python / Rust / TS / Polyglot):
+   > *"Initialize `.agents/forge.json` and `.agents/wiki/` for this repository."*
+   *(For TS/JS projects, `scan_ts_graph.mjs` + `graph-viewer.html` can also be run on demand.)*
+2. **Build Features End-to-End**: Describe your goal—the agent inspects `.agents/forge.json` and `.agents/wiki/`, asks focused product/contract questions with `(Recommended)` defaults, and executes via the heterogeneous Swarm.
+3. **Force Swarm Mode Anytime**: Say *"run this with swarm"* / *"用 swarm 推进"* or invoke `/swarm-delivery`.
 
 ---
 

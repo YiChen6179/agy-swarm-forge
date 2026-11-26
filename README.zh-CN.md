@@ -1,7 +1,7 @@
 <div align="center">
   <img src="./assets/logo.svg" width="96" height="96" alt="Swarm Forge Logo" />
   <h1>agy-swarm-forge</h1>
-  <p><strong>从 60 分“能跑就行”到 95 分“免督促一次交付”的 TypeScript 异构多代理工程方法论插件</strong></p>
+  <p><strong>从 60 分“能跑就行”到 95 分“免督促一次交付”的通用异构多代理工程方法论插件</strong></p>
   <p>
     <a href="./README.md">English</a> · 简体中文
   </p>
@@ -9,34 +9,76 @@
 
 ---
 
-**`agy-swarm-forge`** 是一套专为 **Google Antigravity**（同时兼容 `npx skills` 生态）打造的端到端研发方法论插件，面向 TypeScript 全栈与前端工程团队。
+**`agy-swarm-forge`** (v2.0) 是一套面向 **Google Antigravity**（同时兼容 `npx skills`）的**语言无关端到端研发方法论插件**，原生适配 **Java（Maven / Gradle）、Go、Python、Rust、TypeScript / JavaScript 及多语言混合仓库**。
 
-## 为什么做这个项目？
-
-AI 编程代理单点编码能力已经很强，但在真实中大型项目里往往卡在 **60~70 分**，剩下 30 分需要开发者反复催促返工：
-
-1. **爱重复造轮子**：新需求一来直接新建组件/新模块，而不是在既有组件上扩展 `variant / size / slot` Props 或顺着既有链路增量演进；
-2. **跨会话失忆 & 缺少全局视野**：项目变大后不知道已有能力在哪、改一个底层文件会影响哪些调用方；
-3. **冗长技术计划浪费人类注意力**：动辄输出几百行内部技术细节求审批，而真正重要的交互边界与异常四态却没对齐；
-4. **自己写自己审必然放水**：缺乏独立只读视角的对抗式 Code Review；单挂重推理模型又会导致日常对话卡顿不跟手。
+> 本仓库基于上游 [MICAHFANG/agy-swarm-forge](https://github.com/MICAHFANG/agy-swarm-forge) 改造，采用 **Layer 1（语言无关微内核）+ Layer 2（`.agents/forge.json` 项目画像契约）** 的轻量双层架构，在保持跨语言通用性的同时保留工程审查的锐度。
 
 ---
 
-## 核心工作流架构
+## 核心架构：Layer 1 微内核 + Layer 2 项目画像
+
+### Layer 1：语言无关核心方法论（Core Kernel）
+- **`rules/AGENTS.md`**：反黑盒一句话意图播报、严禁倾倒冗长技术实现计划、**既有抽象与资产复用优先（Extend Before You Reinvent）**、消灭“一件事两套写法”、智能分级与强制 Swarm 路由。
+- **`grill-spec`**：先查代码与实证（能查到或跑 10 行脚本测出来的绝不问人），再读取 `.agents/forge.json` 中的 `projectKind` 与 `grillFocus` 自适应提出带 `(Recommended)` 的选择题，落盘 30~60 行极简验收契约 `.agents/specs/<slug>.md`。
+- **`swarm-delivery`**：**Gemini 4 高吞吐编码 + Claude Sonnet/Opus 5.5 跨家族对抗终审**，含 6 字段 `NEVER` Brief、多作者文件隔离、**两级有界验证**与 **最多 2 轮 `Attack-the-Premise` 熔断**。
+- **`strict-review`**：证据制 100 分只读门禁（`>= 90` 且零 Blocker/Major 放行），逐条核对 `.agents/forge.json -> reviewGuardrails`，并统一跑一次受影响范围构建与测试。
+- **`repo-wiki`**：自动初始化 `.agents/forge.json` 与增量编译型语义知识库（`INDEX.md`、高危模块表、`SYSTEM_PATTERNS.md`、`domains/`、`PITFALLS.md` 错题本严控 30 条以内）。*（若仓库包含 TS/JS，内置 `scan_ts_graph.mjs` 与离线交互看板 `graph-viewer.html` 仍作为可选增强器保留。）*
+- **`arch-best-practices`**：通用必读 `software-architecture.md`（深模块、单向依赖、先减后加），配合可选基础设施原则手册及多语言高信噪比开源标杆检索脚本 `find_gold_repos.mjs`。
+- **`hooks.json`**：`SessionStart` 毫秒级探测 `.agents/forge.json`、`.agents/wiki/` 或主流工程构建清单并注入上下文（支持 `jq` 与 `python3` 双兜底）。
+
+### Layer 2：`.agents/forge.json` 项目画像契约
+无需编写复杂的语言扩展包，运行 `init_forge_profile.mjs` 即可为项目自动生成专属画像。例如 **Java 多模块 Maven + Spring Boot** 后端项目：
+
+```json
+{
+  "schemaVersion": 1,
+  "projectName": "order-platform",
+  "projectKind": "backend",
+  "languages": ["java"],
+  "frameworks": ["spring-boot", "mybatis"],
+  "infra": ["mysql", "redis"],
+  "buildTool": "maven-multi-module",
+  "grillFocus": [
+    "api-contract",
+    "transaction-boundary",
+    "idempotency",
+    "error-codes",
+    "backward-compatibility"
+  ],
+  "verify": {
+    "authorFastCmd": "mvn test -Dtest={{testClass}} -pl {{module}}",
+    "authorTimeoutSec": 30,
+    "reviewerBuildCmd": "mvn test-compile -pl {{affectedModules}} -am",
+    "reviewerTestCmd": "mvn test -pl {{affectedModules}}",
+    "reviewerTimeoutSec": 90
+  },
+  "reviewGuardrails": [
+    "禁止在 @Transactional 事务内调用 Feign/HTTP 外部接口",
+    "禁止用裸 Map<String, Object> 透传领域对象或直接暴露 DO"
+  ],
+  "optionalScanners": {
+    "tsAstGraph": false
+  }
+}
+```
+
+---
+
+## 核心工作流
 
 ```mermaid
 flowchart LR
   A["用户提出需求"] --> B{"颗粒度路由"}
-  B -->|"5分钟内单文件微调"| C["极速直出通道\n查复用 -> 修改 -> tsc自检"]
-  B -->|"跨文件新功能 / 重构 / 强制口令"| D["1. grill-spec\n静默查图谱 + 选择题拷问边界"]
+  B -->|"5分钟内单文件微调"| C["极速直出通道\n查复用 -> 修改 -> 按 forge.json 快检"]
+  B -->|"跨文件新功能 / 重构 / 强制口令"| D["1. grill-spec\n静默查证 + 自适应选择题拷问"]
   D --> E["锁定极简契约\n.agents/specs/*.md"]
   E --> F["2. swarm-delivery\n异构模型蜂巢并发推进"]
   subgraph Swarm["跨模型家族异构 Swarm 蜂巢闭环"]
-    S1["scout (Gemini 3.8 Flash)\nAST图谱 + 领域架构最佳实践"] --> S2["author-* (Gemini 4 Hydrogen / Neon High)\n6字段NEVER契约 + 仅跑本领域秒测"]
-    S2 --> S3["reviewer (Claude Sonnet / Opus 5.5 High)\n跨架构对抗终审 + 有界影响面测试 >= 90"]
+    S1["scout (Gemini 3.8 Flash)\nforge.json + Wiki / rg 爆炸半径"] --> S2["author-* (Gemini 4 Hydrogen / Neon High)\n6字段NEVER契约 + 局部秒测 <=30s"]
+    S2 --> S3["reviewer (Claude Sonnet / Opus 5.5 High)\n跨架构对抗终审 + 有界集成验证 >= 90"]
     S3 -->|"未达标打回 (最多2轮)"| S2
     S3 -->|"满2轮先质疑前提防空转"| H["主控自动升模或提炼单点决策"]
-    S3 -->|"通过并合入"| S4["wiki (Gemini 3.8 Flash)\n刷新AST图谱 + Wiki + PITFALLS错题本"]
+    S3 -->|"通过并合入"| S4["wiki (Gemini 3.8 Flash)\n增量更新 Wiki + PITFALLS错题本"]
   end
   F --> Swarm
   Swarm --> G["一次性向用户交付 95 分成品"]
@@ -44,65 +86,39 @@ flowchart LR
 
 ---
 
-## 五大核心模块（Skills + Rules + AST Graph）
-
-| 组件 | 类型 | 作用说明 |
-| :--- | :---: | :--- |
-| **`rules/AGENTS.md`** | 常驻微规则 | 反黑盒一句话意图播报、禁止倾倒冗长技术计划、**组件变体优先（Variant over New Component）**、智能分级与强制口令路由 |
-| **`ts-repo-wiki`** | Skill + AST 脚本 + 可视化看板 | 零外部依赖：调用本地 `typescript` AST 秒级生成 `COMPONENT_INDEX.md`、`MODULE_GRAPH.md`、`graph.json` 及**面向人类的离线交互式看板 `graph-viewer.html`**（L1 模块拓扑与循环依赖标红 / L2 单文件爆炸半径 / L3 组件变体库，同时支持对话内 `generative_ui` 即时渲染）与 `PITFALLS.md` 错题本 |
-| **`arch-best-practices`** | Skill + References + 脚本 | 按需懒加载软件工程与技术栈硬核范式库（**经典分层与设计模式、PostgreSQL + Drizzle 调优、Hono + Redis 高并发、Next.js + 严格 TS**），附带 `find_gold_repos.mjs` 自动过滤低质 Demo 定位顶级生产开源标杆 |
-| **`grill-spec`** | Skill | 吸收 `/grill-me` 与 `pstack` 精髓：代码可查事实与实验可证事实绝不问人，只用带 `(Recommended)` 的选择题敲定产品与交互边界 |
-| **`swarm-delivery`** | Skill | 采用**含 `NEVER` 禁区的 6 字段契约**与**两级有界验证**（Author 禁跑全仓测试，仅跑本领域 `<=30s` 局部单测；Reviewer 统一执行唯一一次带 `60~90s` 硬超时的影响面收敛测试）+ **2 轮质疑前提熔断** |
-| **`strict-review`** | Skill | 实证制只读终审评分卡：严卡**复用与零双轨腐化（25分）、软件架构与 PGSQL/Redis/Hono 红线（25分）、UI四态完整度（20分）、TS类型系统纪律（15分）、有界影响面集成测试（15分）** |
-| **`hooks.json`** | `SessionStart` Hook | 新会话启动时毫秒级检测工作区 `.agents/wiki/` 状态并自动注入上下文提示，消除跨会话失忆 |
-
----
-
-## 跨家族异构模型分工矩阵（Gemini 4 编码 + Claude 5.5 审查）
-
-同一模型家族既写代码又做审查，容易出现“同源盲区（自己觉得顺眼的漏洞审不出来）”。日常建议主聊天窗口挂均衡跟手的 **`Gemini 4 Neon`**，后台蜂巢自动按**跨家族正交互补 + 双配额池分流**挂载：
+## 跨家族异构模型分工矩阵
 
 | 蜂巢角色 | 模型配置 | 设计原因 |
 | :--- | :--- | :--- |
-| **`coordinator`（主控）** | 当前会话模型（推荐 `Gemini 4 Neon`） | 保持主界面秒回跟手，只做调度仲裁，不下场写重代码 |
-| **`scout` / `wiki`** | `gemini-3.8-flash-medium` | 极低延迟完成图谱扫描、复用审计与收尾文档同步 |
-| **`author-<slice>`（常规工兵）** | `gemini-4-hydrogen-high` | 165+ tok/s 高速完成组件变体扩展、常规业务切片与本领域局部单测 |
-| **`author-<core>`（核心攻坚）** | `gemini-4-neon-high` | 处理复杂跨模块数据建模、PGSQL/Redis 并发链路与底层抽象 |
-| **`reviewer`（跨架构终审官）** | 默认 **`claude-sonnet-5-5-high`**<br>高危升级 **`claude-opus-5-5-high`**<br>*(配额兜底：`gemini-4-neon/carbon-high`)* | 用不同架构的 Claude 5.5 交叉挑刺 Gemini 4 的代码产出，打破同源放水盲区并分流独立配额池；涉及高 Fan-In 核心底座、复杂并发锁或鉴权计费时升级 `Claude Opus 5.5 High` |
+| **`coordinator`（主控）** | 当前会话模型（推荐 `Gemini 4 Neon`） | 保持主界面跟手响应，只做切片调度与仲裁，不下场写重代码 |
+| **`scout` / `wiki`** | `gemini-3.8-flash-medium` | 低延迟查阅 `forge.json` / Wiki / `rg` 爆炸半径，及收尾知识库增量回写 |
+| **`author-<slice>`（常规工兵）** | `gemini-4-hydrogen-high` | 高速完成常规业务切片、扩展既有服务/组件抽象与局部单测 |
+| **`author-<core>`（核心攻坚）** | `gemini-4-neon-high` | 处理复杂跨模块建模、数据库事务与并发锁链路、底层抽象改造 |
+| **`reviewer`（跨架构终审官）** | 默认 **`claude-sonnet-5-5-high`**<br>高危升级 **`claude-opus-5-5-high`**<br>*(配额兜底：`gemini-4-neon/carbon-high`)* | 用不同架构的 Claude 5.5 对抗挑刺 Gemini 4 产出，打破同源盲区并分流配额；涉及高危核心底座、并发锁或鉴权计费时升级 `Opus 5.5` |
 
 ---
 
 ## 快速安装
 
-### 方式一：安装为 Google Antigravity 全局插件（推荐）
-
 ```bash
-git clone https://github.com/MICAHFANG/agy-swarm-forge.git
-cd agy-swarm-forge
-
 # 拷贝安装到 ~/.gemini/config/plugins/swarm-forge
 ./install.sh
 
-# 如果你正在本地修改调试本仓库，可使用软链接模式保持实时同步：
+# 本地修改调试推荐软链接模式：
 ./install.sh --link
 ```
 
-安装后无需重启 Antigravity，下一轮对话起自动生效，也可在左侧 **Skills & Customizations** 面板中随时一键开关。
-
-### 方式二：仅安装 Skills（兼容 `skills` CLI 的其他 Agent 工具）
-
-```bash
-npx skills add MICAHFANG/agy-swarm-forge
-```
+安装后无需重启 Antigravity，下一轮对话起自动生效，也可在 **Skills & Customizations** 面板中随时开关。
 
 ---
 
 ## 日常使用姿势
 
-1. **老项目首次建图谱**：打开任意 TypeScript 仓库，输入：
-   > “扫描当前仓库，初始化 `.agents/wiki` 组件变体与模块依赖图谱”
-2. **开发新功能（全自动分级）**：直接描述你的业务诉求，Agent 会先查现有组件并抛出带 `(Recommended)` 的关键选择题与你对齐边界，敲定后自动拉起 Swarm 交付。
-3. **强制拉起异构蜂巢**：任何时候想跳过单代理直出、强制走多代理并发与独立终审，只需说一句 **“用 swarm 推进” / “起蜂巢”** 或输入斜杠命令 **`/swarm-delivery`**。
+1. **老项目初始化画像与知识库**（Java / Go / Python / Rust / TS 均可）：
+   > “扫描当前项目技术栈，初始化 `.agents/forge.json` 画像与 `.agents/wiki/` 知识库”
+   *(TS/JS 项目如有需要，可顺带运行 `scan_ts_graph.mjs` 生成组件变体索引与 `graph-viewer.html`。)*
+2. **开发新功能（自动分级）**：直接描述需求，Agent 会先核对现有抽象并抛出带 `(Recommended)` 的关键业务/契约选择题，确认后自动拉起异构 Swarm 交付。
+3. **强制拉起异构蜂巢**：任何时候说 **“用 swarm 推进” / “起蜂巢”** 或调用 **`/swarm-delivery`**，即可强制启动完整多代理并发与跨架构独立终审。
 
 ---
 

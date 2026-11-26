@@ -1,20 +1,20 @@
 {
   "name": "swarm-forge",
   "displayName": "Swarm Forge",
-  "version": "1.4.0",
+  "version": "2.0.0",
   "author": {
     "name": "MICAHFANG",
     "url": "https://github.com/MICAHFANG"
   },
-  "description": "End-to-end TypeScript engineering methodology plugin for Google Antigravity: Grill-Me spec interviews, zero-token TS AST component variant & dependency graphs, PGSQL/Drizzle/Hono/Redis/Next.js best practices, and cross-family Swarm execution (Gemini 4 coders + Claude 5.5 adversarial review).",
+  "description": "Language-agnostic multi-agent engineering methodology plugin for Google Antigravity (Java, Go, Python, Rust, TypeScript & polyglot): Grill-Me spec contracts, .agents/forge.json project profiles, incremental semantic Wiki & PITFALLS memory, bounded two-tier verification, and cross-family Swarm execution (Gemini 4 builders + Claude 5.5 adversarial review).",
   "logo": "assets/logo.svg",
   "repository": {
     "type": "git",
     "url": "https://github.com/MICAHFANG/agy-swarm-forge"
   },
   "suggestedPrompts": [
-    "扫描当前 TS 仓库，生成 .agents/wiki 组件变体索引与模块依赖图谱",
-    "我想加一个新功能，先按 grill-spec 拷问我对齐细节，再起 Swarm 并发实现",
-    "按 strict-review 标准对当前未提交改动做一次复用度与完整性严苛审查"
+    "探测当前项目技术栈并初始化 .agents/forge.json 画像与 .agents/wiki/ 知识库",
+    "我想加一个跨模块新功能，先按 grill-spec 对齐契约边界，再起异构 Swarm 并发实现",
+    "按 strict-review 标准结合 .agents/forge.json 对当前未提交改动做一次严苛审查"
   ]
 }
