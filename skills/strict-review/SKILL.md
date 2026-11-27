@@ -14,10 +14,17 @@ description: >-
 
 1. **外部 Codex CLI 跨家族审查模式（`codex-cli` 默认，或 `tiered-codex` 高危路径）**：
    - 挂在 `gemini-3.8-flash-medium` 上的 `reviewer` 调度壳按三步执行：
-     1. **先跑唯一一次有界验证**：按 `.agents/forge.json` 执行 `verify.reviewerBuildCmd` 与 `verify.reviewerTestCmd`（硬超时 `verify.reviewerTimeoutSec`，默认 `60s~90s`）。若编译或测试失败，**禁止调用 Codex CLI**，直接输出 `CHANGES_REQUESTED` 并 `@author-*` 修复；
-     2. **绿灯后调用本机 GPT 只读终审**：执行同级脚本 [review_with_codex.mjs](./scripts/review_with_codex.mjs)：
+     1. **先锁定快照并跑唯一一次有界验证**：
+        - 执行构建/测试前先采集当前快照摘要（防 Pre-Verify 与 GPT 审查之间的 TOCTOU 漂移）：
+          ```bash
+          SNAP=$(node "<本技能目录>/scripts/review_with_codex.mjs" "<项目根目录>" --base="<BASE_SHA>" --print-snapshot | node -e "process.stdout.write(JSON.parse(require('fs').readFileSync(0,'utf8')).snapshotDigest)")
+          ```
+        - 按 `.agents/forge.json` 执行 `verify.reviewerBuildCmd` 与 `verify.reviewerTestCmd`（硬超时 `verify.reviewerTimeoutSec`，默认 `60s~90s`；若存在 `verify.subprojects` 则按第 5.3 节规则映射命中子项目）。若编译或测试失败，**禁止调用 Codex CLI**，直接输出 `CHANGES_REQUESTED` 并 `@author-*` 修复；
+     2. **绿灯后调用本机 GPT 只读终审**：执行同级脚本 [review_with_codex.mjs](./scripts/review_with_codex.mjs)（在多作者分支合入或已有本地提交后，**必须传入前置基线 `--base="<BASE_SHA>"` 与 `--snapshot="$SNAP"`**，确保完整纳入已提交改动且工作树相对 Pre-Verify 零漂移）：
         ```bash
         node "<本技能目录>/scripts/review_with_codex.mjs" "<项目根目录>" \
+          --base="<BASE_SHA>" \
+          --snapshot="$SNAP" \
           --spec="<需求契约路径>" \
           --round=1 \
           --verify-summary="<构建与受影响单测通过摘要>"
@@ -78,7 +85,9 @@ description: >-
 - **若已由 Flash 预检并产出全绿结果（或由 `review_with_codex.mjs` 传入 `--verify-summary`）**：直接采信该有界验证实证并给出本项评分，严禁重复跑构建/测试；
 - **若尚未预检（标准 Gemini 审查 / Round 2 `reviewer-r2` 复核）**：按 `.agents/forge.json` 执行 **唯一一次有界集成验证**：
   1. **构建 / 类型检查**：运行 `verify.reviewerBuildCmd`（按 `git diff` 影响面填充 `{{affectedModules}}` 等参数）；
-  2. **影响面收敛测试（带硬超时 `verify.reviewerTimeoutSec`，默认 `60s~90s`）**：运行 `verify.reviewerTestCmd`，仅针对改动及上游受波及模块/测试运行，**严禁无超时裸跑全仓慢测试或重型 E2E**；若涉及前端可视改动且本地服务可用，配合浏览器核验真实渲染表现。
+  2. **影响面收敛测试（带硬超时 `verify.reviewerTimeoutSec`，默认 `60s~90s`）**：运行 `verify.reviewerTestCmd`，仅针对改动及上游受波及模块/测试运行，**严禁无超时裸跑全仓慢测试或重型 E2E**；
+  3. **Test-Exempt 免测边界**：仅当本次变更全部为纯文档、注释、文案或静态样式且**零可执行代码、脚本、构建或配置清单改动**时，方可在 `--verify-summary` 中显式标注 `test-exempt`（须列明依据）；其余所有代码/脚本/配置变更必须确认实际执行并跑通 `>= 1` 条非 skipped 测试，0 条执行直接判红打回；
+  4. **多子项目混合仓全覆盖（`verify.subprojects`）**：若 `.agents/forge.json` 中存在 `verify.subprojects`，必须以 `BASE_SHA` 为基线合并 `git --no-optional-locks -c core.quotepath=false diff --name-status -z "$BASE_SHA" HEAD`、`--cached`、unstaged `diff --name-status -z`（对 `R*`/`C*` 重命名与拷贝同时提取 **`oldPath` 与 `newPath`**）以及 `ls-files -z --others --exclude-standard` 得到完整变更清单，按 `path` 前缀与 **`fileGlobs`** 精准映射到所有命中子项目并仅对命中子项目校验 `configured !== false` 后全部跑绿（存在实质变更却无法映射到子项目、或命中未配置子项目时直接打回中止）；若涉及前端可视改动且本地服务可用，配合浏览器核验真实渲染表现。
 
 ---
 
@@ -94,6 +103,6 @@ description: >-
 - **[Nit]** `文件路径:行号` — 可选小优化（不阻塞放行）
 ```
 
-- **Round 1 得分 < 90 分（或含 `[Blocker]` / `[Major]`）**：裁决为 `CHANGES_REQUESTED`，在 Swarm 面板直接 `@author-<name>` 修复，**严禁唤醒 `@coordinator` 交差**；若当前为单轮跨家族模式（`codexMaxRounds: 1` 或 `claudeMaxRounds: 1`），注明修复后交由 `@reviewer-r2`（`gemini-4-neon-high`）复核。
-- **Round 2 得分仍 < 90 分（触发 2 轮熔断，严禁进入第 3 轮无限拉锯！）**：裁决为 `ESCALATE`，**停止退回给原 Author**，直接 `@coordinator [ESCALATE after 2 rounds]` 简明列出剩余未达标项及卡点原因（供主控升级模型或请用户拍板）。
+- **Round 1 未达 `PASS`（得分 < 90 分或含 `[Blocker]` / `[Major]`）**：裁决为 `CHANGES_REQUESTED`，在 Swarm 面板直接 `@author-<name>` 修复，**严禁唤醒 `@coordinator` 交差**；若当前为单轮跨家族模式（`codexMaxRounds: 1` 或 `claudeMaxRounds: 1`），注明修复后交由 `@reviewer-r2`（`gemini-4-neon-high`）复核。
+- **Round 2 仍未达 `PASS`（得分 < 90 分或仍含 `[Blocker]` / `[Major]`，触发 2 轮熔断，严禁进入第 3 轮无限拉锯！）**：裁决为 `ESCALATE`，**停止退回给原 Author**，直接 `@coordinator [ESCALATE after 2 rounds]` 简明列出剩余未达标项及卡点原因（供主控升级模型或请用户拍板）。
 - **得分 >= 90 分，且零 `[Blocker]` / `[Major]`**：裁决为 `PASS`，按流水线唤醒下一节点（如合入后唤醒 `@wiki` 或通知 `@coordinator` 交付）。

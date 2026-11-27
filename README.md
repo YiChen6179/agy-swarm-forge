@@ -45,10 +45,10 @@
     "backward-compatibility"
   ],
   "verify": {
-    "authorFastCmd": "mvn test -Dtest={{testClass}} -pl {{module}}",
+    "authorFastCmd": "(LOG=\"$(mktemp)\" || exit 1; trap 'rm -f \"$LOG\"' EXIT; mvn -B test -pl \"{{module}}\" -am -Dtest=\"{{testClass}}\" -DfailIfNoTests=false -Dsurefire.failIfNoSpecifiedTests=false >\"$LOG\" 2>&1; RC=$?; cat \"$LOG\"; [ \"$RC\" -eq 0 ] || exit \"$RC\"; awk '/Tests run:[ \\t]*[0-9]+,[ \\t]*Failures:[ \\t]*[0-9]+,[ \\t]*Errors:[ \\t]*[0-9]+/{t=0;s=0;if(match($0,/Tests run:[ \\t]*[0-9]+/)){v=substr($0,RSTART,RLENGTH);sub(/^Tests run:[ \\t]*/,\"\",v);t=v+0}if(match($0,/Skipped:[ \\t]*[0-9]+/)){v=substr($0,RSTART,RLENGTH);sub(/^Skipped:[ \\t]*/,\"\",v);s=v+0}if(t>s)executed+=(t-s)} END{exit (executed>0?0:1)}' \"$LOG\")",
     "authorTimeoutSec": 30,
     "reviewerBuildCmd": "mvn test-compile -pl {{affectedModules}} -am",
-    "reviewerTestCmd": "mvn test -pl {{affectedModules}}",
+    "reviewerTestCmd": "(LOG=\"$(mktemp)\" || exit 1; trap 'rm -f \"$LOG\"' EXIT; mvn -B test -pl {{affectedModules}} -am -DfailIfNoTests=false >\"$LOG\" 2>&1; RC=$?; cat \"$LOG\"; [ \"$RC\" -eq 0 ] || exit \"$RC\"; awk '/Tests run:[ \\t]*[0-9]+,[ \\t]*Failures:[ \\t]*[0-9]+,[ \\t]*Errors:[ \\t]*[0-9]+/{t=0;s=0;if(match($0,/Tests run:[ \\t]*[0-9]+/)){v=substr($0,RSTART,RLENGTH);sub(/^Tests run:[ \\t]*/,\"\",v);t=v+0}if(match($0,/Skipped:[ \\t]*[0-9]+/)){v=substr($0,RSTART,RLENGTH);sub(/^Skipped:[ \\t]*/,\"\",v);s=v+0}if(t>s)executed+=(t-s)} END{exit (executed>0?0:1)}' \"$LOG\")",
     "reviewerTimeoutSec": 90
   },
   "review": {
@@ -59,9 +59,10 @@
     "preVerifyWithFlash": true,
     "claudeMaxRounds": 1,
     "codexModel": "gpt-6.2-sol",
-    "codexReasoningEffort": "high",
+    "codexReasoningEffort": "medium",
+    "codexServiceTier": "default",
     "codexMaxRounds": 1,
-    "codexTimeoutSec": 180
+    "codexTimeoutSec": 300
   },
   "reviewGuardrails": [
     "禁止在 @Transactional 事务内调用 Feign/HTTP 外部接口",
@@ -87,11 +88,11 @@ flowchart LR
   subgraph Swarm["Gemini 4 Builders + Local Codex CLI (GPT) Review Loop"]
     S1["scout (Gemini 3.8 Flash)\nforge.json + Wiki / rg Blast Radius"] --> S2["author-* (Gemini 4 Hydrogen / Neon High)\n6-Field NEVER Brief + Fast Slice Test"]
     S2 --> PV["reviewer shell (Gemini 3.8 Flash)\nRun forge.json Build & Tests Green"]
-    PV -->|"Green"| S3["review_with_codex.mjs\ncodex exec -s read-only (GPT) >= 90"]
+    PV -->|"Green"| S3["review_with_codex.mjs\ncodex exec -s read-only (GPT) PASS"]
     PV -->|"Red (0 GPT cost)"| S2
-    S3 -->|"R1 < 90: Fix then R2 -> Gemini Neon"| S2
+    S3 -->|"CHANGES_REQUESTED (<90 or Blocker/Major)\nFix then R2 -> Gemini Neon"| S2
     S3 -->|"2-Round Cap Hit: Attack Premise"| H["Model Upgrade or\nSingle-Point User Decision"]
-    S3 -->|">= 90: Merge & Pass"| S4["wiki (Gemini 3.8 Flash)\nUpdate Wiki + PITFALLS.md (+ Optional TS Graph)"]
+    S3 -->|"PASS (>= 90 & 0 Blocker/Major): Merge"| S4["wiki (Gemini 3.8 Flash)\nUpdate Wiki + PITFALLS.md (+ Optional TS Graph)"]
   end
   F --> Swarm
   Swarm --> G["Deliver 95% Production-Ready Result"]

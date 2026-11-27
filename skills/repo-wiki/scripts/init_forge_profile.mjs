@@ -11,6 +11,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { ensureWikiSkeleton } from './wiki_skeleton.mjs';
 
 const rawArgs = process.argv.slice(2);
 let force = false;
@@ -57,12 +58,6 @@ function readJsonIfExists(filePath) {
   }
 }
 
-function addUnique(set, items) {
-  for (const item of items) {
-    if (item) set.add(item);
-  }
-}
-
 function detectInfraFromText(text, infraSet) {
   if (!text) return;
   const lower = text.toLowerCase();
@@ -84,59 +79,126 @@ function hasPrimaryManifest(dir) {
     'requirements.txt',
     'Cargo.toml',
     'tsconfig.json',
-    'package.json'
+    'package.json',
+    'CMakeLists.txt',
+    'Makefile'
   ];
   return manifests.some((name) => fs.existsSync(path.join(dir, name)));
 }
 
 function collectCandidateRoots(rootDir) {
   const roots = [rootDir];
-  if (!hasPrimaryManifest(rootDir)) {
-    for (const sub of POLYGLOT_SUBDIRS) {
-      const subPath = path.join(rootDir, sub);
-      if (!fs.existsSync(subPath) || !fs.statSync(subPath).isDirectory()) continue;
-      if (sub === 'apps') {
-        try {
-          for (const entry of fs.readdirSync(subPath, { withFileTypes: true })) {
-            if (entry.isDirectory()) {
-              const appDir = path.join(subPath, entry.name);
-              if (hasPrimaryManifest(appDir)) roots.push(appDir);
-            }
+  const seen = new Set([path.resolve(rootDir)]);
+  const pushIfManifest = (dirPath) => {
+    const resolved = path.resolve(dirPath);
+    if (seen.has(resolved)) return;
+    if (hasPrimaryManifest(resolved)) {
+      seen.add(resolved);
+      roots.push(resolved);
+    }
+  };
+
+  // Always inspect well-known polyglot subdirectories even when rootDir also has a manifest
+  for (const sub of POLYGLOT_SUBDIRS) {
+    const subPath = path.join(rootDir, sub);
+    if (!fs.existsSync(subPath) || !fs.statSync(subPath).isDirectory()) continue;
+    if (sub === 'apps') {
+      try {
+        for (const entry of fs.readdirSync(subPath, { withFileTypes: true })) {
+          if (entry.isDirectory()) {
+            pushIfManifest(path.join(subPath, entry.name));
           }
-        } catch {}
-      } else if (hasPrimaryManifest(subPath)) {
-        roots.push(subPath);
-      }
+        }
+      } catch {}
+    } else {
+      pushIfManifest(subPath);
     }
   }
   return roots;
 }
 
-function analyzeDirectory(dir, state) {
+function shellSingleQuote(str) {
+  return `'${String(str).replace(/'/g, `'\\''`)}'`;
+}
+
+function scopeCmd(relDir, cmd) {
+  if (!relDir || relDir === '.') return cmd;
+  const safeDir = !relDir.startsWith('-') && /^[A-Za-z0-9._/-]+$/.test(relDir)
+    ? relDir
+    : shellSingleQuote(relDir);
+  return `cd ${safeDir} && ${cmd}`;
+}
+
+function scopeVerify(relDir, verify) {
+  return {
+    configured: verify.configured,
+    authorFastCmd: scopeCmd(relDir, verify.authorFastCmd),
+    authorTimeoutSec: verify.authorTimeoutSec,
+    reviewerBuildCmd: scopeCmd(relDir, verify.reviewerBuildCmd),
+    reviewerTestCmd: scopeCmd(relDir, verify.reviewerTestCmd),
+    reviewerTimeoutSec: verify.reviewerTimeoutSec
+  };
+}
+
+function recordSubproject(state, relDir, buildTool, verify, fileGlobs = []) {
+  const scoped = scopeVerify(relDir, verify);
+  state.subprojects.push({
+    path: relDir || '.',
+    buildTool,
+    fileGlobs,
+    verify: scoped
+  });
+  if (!state.primaryTool) {
+    state.primaryTool = buildTool;
+    state.verify = scoped;
+  }
+}
+
+function mvnRunWithExecutedCheck(mvnCmd, mvnArgs) {
+  return `(LOG="$(mktemp)" || exit 1; trap 'rm -f "$LOG"' EXIT; ${mvnCmd} -B ${mvnArgs} >"$LOG" 2>&1; RC=$?; cat "$LOG"; [ "$RC" -eq 0 ] || exit "$RC"; awk '/Tests run:[ \\t]*[0-9]+,[ \\t]*Failures:[ \\t]*[0-9]+,[ \\t]*Errors:[ \\t]*[0-9]+/{t=0;s=0;if(match($0,/Tests run:[ \\t]*[0-9]+/)){v=substr($0,RSTART,RLENGTH);sub(/^Tests run:[ \\t]*/,"",v);t=v+0}if(match($0,/Skipped:[ \\t]*[0-9]+/)){v=substr($0,RSTART,RLENGTH);sub(/^Skipped:[ \\t]*/,"",v);s=v+0}if(t>s)executed+=(t-s)} END{exit (executed>0?0:1)}' "$LOG")`;
+}
+
+function ctestRunWithExecutedCheck(argsTail = '') {
+  const suffix = argsTail ? ` _ ${argsTail}` : '';
+  return `sh -c 'OUT=$(ctest --test-dir build "$@" --output-on-failure 2>&1); RC=$?; printf "%s\\n" "$OUT"; [ "$RC" -eq 0 ] || exit "$RC"; printf "%s\\n" "$OUT" | grep -qE "Test #[0-9]+:.*[[:space:]]Passed([[:space:]]|$)"'${suffix}`;
+}
+
+function analyzeDirectory(dir, rootDir, state) {
+  const relDir = path.relative(rootDir, dir).split(path.sep).join('/') || '.';
+  const beforeCount = state.subprojects.length;
+
   // 1. Java Maven
   const pomRaw = readTextIfExists(path.join(dir, 'pom.xml'));
   if (pomRaw !== null) {
     state.languages.add('java');
     const mvnCmd = fs.existsSync(path.join(dir, 'mvnw')) ? './mvnw' : 'mvn';
     const isMultiModule = /<modules>[\s\S]*?<module>/i.test(pomRaw);
-    if (!state.primaryTool) {
-      state.primaryTool = isMultiModule ? 'maven-multi-module' : 'maven';
-      state.verify = isMultiModule
-        ? {
-            authorFastCmd: `${mvnCmd} test -Dtest={{testClass}} -pl {{module}}`,
-            authorTimeoutSec: 30,
-            reviewerBuildCmd: `${mvnCmd} test-compile -pl {{affectedModules}} -am`,
-            reviewerTestCmd: `${mvnCmd} test -pl {{affectedModules}}`,
-            reviewerTimeoutSec: 90
-          }
-        : {
-            authorFastCmd: `${mvnCmd} test -Dtest={{testClass}}`,
-            authorTimeoutSec: 30,
-            reviewerBuildCmd: `${mvnCmd} test-compile`,
-            reviewerTestCmd: `${mvnCmd} test -Dtest={{affectedTests}}`,
-            reviewerTimeoutSec: 90
-          };
-    }
+    const buildTool = isMultiModule ? 'maven-multi-module' : 'maven';
+    const verify = isMultiModule
+      ? {
+          configured: true,
+          authorFastCmd: mvnRunWithExecutedCheck(
+            mvnCmd,
+            'test -pl "{{module}}" -am -Dtest="{{testClass}}" -DfailIfNoTests=false -Dsurefire.failIfNoSpecifiedTests=false'
+          ),
+          authorTimeoutSec: 30,
+          reviewerBuildCmd: `${mvnCmd} test-compile -pl {{affectedModules}} -am`,
+          reviewerTestCmd: mvnRunWithExecutedCheck(
+            mvnCmd,
+            'test -pl {{affectedModules}} -am -DfailIfNoTests=false'
+          ),
+          reviewerTimeoutSec: 90
+        }
+      : {
+          configured: true,
+          authorFastCmd: mvnRunWithExecutedCheck(mvnCmd, 'test -Dtest={{testClass}}'),
+          authorTimeoutSec: 30,
+          reviewerBuildCmd: `${mvnCmd} test-compile`,
+          reviewerTestCmd: mvnRunWithExecutedCheck(mvnCmd, 'test -Dtest={{affectedTests}}'),
+          reviewerTimeoutSec: 90
+        };
+    recordSubproject(state, relDir, buildTool, verify, ['**/*.java', '**/pom.xml', 'pom.xml', 'mvnw']);
+
     const lower = pomRaw.toLowerCase();
     if (lower.includes('spring-boot')) state.frameworks.add('spring-boot');
     if (lower.includes('mybatis')) state.frameworks.add('mybatis');
@@ -154,16 +216,15 @@ function analyzeDirectory(dir, state) {
     state.languages.add('java');
     if (/kotlin/i.test(gradleRaw)) state.languages.add('kotlin');
     const gradleCmd = fs.existsSync(path.join(dir, 'gradlew')) ? './gradlew' : 'gradle';
-    if (!state.primaryTool) {
-      state.primaryTool = 'gradle';
-      state.verify = {
-        authorFastCmd: `${gradleCmd} test --tests {{testTarget}}`,
-        authorTimeoutSec: 30,
-        reviewerBuildCmd: `${gradleCmd} testClasses`,
-        reviewerTestCmd: `${gradleCmd} test --tests {{affectedTests}}`,
-        reviewerTimeoutSec: 90
-      };
-    }
+    recordSubproject(state, relDir, 'gradle', {
+      configured: true,
+      authorFastCmd: `${gradleCmd} test --tests {{testTarget}}`,
+      authorTimeoutSec: 30,
+      reviewerBuildCmd: `${gradleCmd} testClasses`,
+      reviewerTestCmd: `${gradleCmd} test --tests {{affectedTests}}`,
+      reviewerTimeoutSec: 90
+    }, ['**/*.java', '**/*.kt', '**/*.kts', '**/build.gradle', '**/build.gradle.kts', 'settings.gradle', 'settings.gradle.kts', 'gradlew']);
+
     const lower = gradleRaw.toLowerCase();
     if (lower.includes('spring-boot') || lower.includes('org.springframework.boot')) {
       state.frameworks.add('spring-boot');
@@ -179,16 +240,15 @@ function analyzeDirectory(dir, state) {
   const goModRaw = readTextIfExists(path.join(dir, 'go.mod'));
   if (goModRaw !== null) {
     state.languages.add('go');
-    if (!state.primaryTool) {
-      state.primaryTool = 'go';
-      state.verify = {
-        authorFastCmd: 'go test ./{{package}}/... -timeout 30s',
-        authorTimeoutSec: 30,
-        reviewerBuildCmd: 'go vet ./...',
-        reviewerTestCmd: 'go test {{affectedPackages}} -timeout 90s',
-        reviewerTimeoutSec: 90
-      };
-    }
+    recordSubproject(state, relDir, 'go', {
+      configured: true,
+      authorFastCmd: 'go test ./{{package}}/... -timeout 30s',
+      authorTimeoutSec: 30,
+      reviewerBuildCmd: 'go vet ./...',
+      reviewerTestCmd: 'go test {{affectedPackages}} -timeout 90s',
+      reviewerTimeoutSec: 90
+    }, ['**/*.go', 'go.mod', 'go.sum', 'go.work', 'go.work.sum']);
+
     const lower = goModRaw.toLowerCase();
     if (lower.includes('gin-gonic/gin')) state.frameworks.add('gin');
     if (lower.includes('labstack/echo')) state.frameworks.add('echo');
@@ -204,30 +264,32 @@ function analyzeDirectory(dir, state) {
     state.languages.add('python');
     const combined = `${pyprojectRaw || ''}\n${reqRaw || ''}`;
     const lower = combined.toLowerCase();
-    if (!state.primaryTool) {
-      if (fs.existsSync(path.join(dir, 'uv.lock'))) state.primaryTool = 'uv';
-      else if (fs.existsSync(path.join(dir, 'poetry.lock'))) state.primaryTool = 'poetry';
-      else state.primaryTool = 'pip';
+    const pyTool = fs.existsSync(path.join(dir, 'uv.lock'))
+      ? 'uv'
+      : fs.existsSync(path.join(dir, 'poetry.lock'))
+        ? 'poetry'
+        : 'pip';
 
-      const runner = state.primaryTool === 'uv'
-        ? 'uv run pytest'
-        : state.primaryTool === 'poetry'
-          ? 'poetry run pytest'
-          : 'pytest';
-      const pyBin = state.primaryTool === 'uv'
-        ? 'uv run python'
-        : state.primaryTool === 'poetry'
-          ? 'poetry run python'
-          : 'python3';
+    const runner = pyTool === 'uv'
+      ? 'uv run pytest'
+      : pyTool === 'poetry'
+        ? 'poetry run pytest'
+        : 'pytest';
+    const pyBin = pyTool === 'uv'
+      ? 'uv run python'
+      : pyTool === 'poetry'
+        ? 'poetry run python'
+        : 'python3';
 
-      state.verify = {
-        authorFastCmd: `${runner} {{testTarget}} -q`,
-        authorTimeoutSec: 30,
-        reviewerBuildCmd: `${pyBin} -m compileall -q .`,
-        reviewerTestCmd: `${runner} {{affectedTests}} -q`,
-        reviewerTimeoutSec: 90
-      };
-    }
+    recordSubproject(state, relDir, pyTool, {
+      configured: true,
+      authorFastCmd: `${runner} {{testTarget}} -q`,
+      authorTimeoutSec: 30,
+      reviewerBuildCmd: `${pyBin} -m compileall -q .`,
+      reviewerTestCmd: `${runner} {{affectedTests}} -q`,
+      reviewerTimeoutSec: 90
+    }, ['**/*.py', 'pyproject.toml', 'requirements*.txt', 'uv.lock', 'poetry.lock']);
+
     if (lower.includes('fastapi')) state.frameworks.add('fastapi');
     if (lower.includes('django')) state.frameworks.add('django');
     if (lower.includes('flask')) state.frameworks.add('flask');
@@ -240,16 +302,15 @@ function analyzeDirectory(dir, state) {
   const cargoRaw = readTextIfExists(path.join(dir, 'Cargo.toml'));
   if (cargoRaw !== null) {
     state.languages.add('rust');
-    if (!state.primaryTool) {
-      state.primaryTool = 'cargo';
-      state.verify = {
-        authorFastCmd: 'cargo test {{testTarget}}',
-        authorTimeoutSec: 30,
-        reviewerBuildCmd: 'cargo check --tests',
-        reviewerTestCmd: 'cargo test {{affectedTests}}',
-        reviewerTimeoutSec: 90
-      };
-    }
+    recordSubproject(state, relDir, 'cargo', {
+      configured: true,
+      authorFastCmd: 'sh -c \'OUT=$(timeout 30s cargo test "$@" 2>&1); RC=$?; printf "%s\\n" "$OUT"; [ "$RC" -eq 0 ] || exit "$RC"; printf "%s\\n" "$OUT" | grep -qE "test result: ok\\. [1-9][0-9]* passed;"\' _ {{testTarget}}',
+      authorTimeoutSec: 30,
+      reviewerBuildCmd: 'cargo check --tests',
+      reviewerTestCmd: 'timeout 90s sh -c \'if [ "$#" -eq 0 ]; then OUT=$(cargo test 2>&1); RC=$?; printf "%s\\n" "$OUT"; [ "$RC" -eq 0 ] || exit "$RC"; printf "%s\\n" "$OUT" | grep -qE "test result: ok\\. [1-9][0-9]* passed;"; else for t in "$@"; do OUT=$(cargo test "$t" 2>&1); RC=$?; printf "%s\\n" "$OUT"; [ "$RC" -eq 0 ] || exit 1; printf "%s\\n" "$OUT" | grep -qE "test result: ok\\. [1-9][0-9]* passed;" || exit 1; done; fi\' _ {{affectedTests}}',
+      reviewerTimeoutSec: 90
+    }, ['**/*.rs', '**/Cargo.toml', 'Cargo.toml', 'Cargo.lock']);
+
     const lower = cargoRaw.toLowerCase();
     if (lower.includes('axum')) state.frameworks.add('axum');
     if (lower.includes('actix-web')) state.frameworks.add('actix-web');
@@ -281,40 +342,72 @@ function analyzeDirectory(dir, state) {
     if (depNames.includes('jest')) state.frameworks.add('jest');
     detectInfraFromText(depNames.join(' '), state.infra);
 
-    if (!state.primaryTool) {
-      let pm = 'npm';
-      if (fs.existsSync(path.join(dir, 'pnpm-lock.yaml'))) pm = 'pnpm';
-      else if (fs.existsSync(path.join(dir, 'yarn.lock'))) pm = 'yarn';
-      else if (fs.existsSync(path.join(dir, 'bun.lockb')) || fs.existsSync(path.join(dir, 'bun.lock'))) pm = 'bun';
+    let pm = 'npm';
+    if (fs.existsSync(path.join(dir, 'pnpm-lock.yaml'))) pm = 'pnpm';
+    else if (fs.existsSync(path.join(dir, 'yarn.lock'))) pm = 'yarn';
+    else if (fs.existsSync(path.join(dir, 'bun.lockb')) || fs.existsSync(path.join(dir, 'bun.lock'))) pm = 'bun';
 
-      state.primaryTool = pm;
-      const scripts = pkgJson?.scripts || {};
-      const buildCmd = scripts.typecheck
-        ? `${pm} run typecheck`
-        : hasTs
-          ? 'npx tsc --noEmit'
-          : scripts.build
-            ? `${pm} run build`
-            : 'node --check {{changedFiles}}';
+    const scripts = pkgJson?.scripts || {};
+    const buildCmd = scripts.typecheck
+      ? `${pm} run typecheck`
+      : hasTs
+        ? 'npx tsc --noEmit'
+        : scripts.build
+          ? `${pm} run build`
+          : 'for f in {{changedFiles}}; do [ -f "$f" ] || continue; case "$f" in *.js|*.mjs|*.cjs) node --check "$f" || exit 1 ;; esac; done';
 
-      let fastCmd = `${pm} test -- {{testTarget}}`;
-      let testCmd = `${pm} test`;
-      if (depNames.includes('vitest')) {
-        fastCmd = 'npx vitest run {{testTarget}} --testTimeout=10000';
-        testCmd = 'npx vitest related {{changedFiles}} --run';
-      } else if (depNames.includes('jest')) {
-        fastCmd = 'npx jest {{testTarget}}';
-        testCmd = 'npx jest --findRelatedTests {{changedFiles}} --passWithNoTests';
-      }
+    const hasPkgTestScript =
+      typeof scripts.test === 'string' &&
+      scripts.test.trim().length > 0 &&
+      !/no test specified/i.test(scripts.test);
 
-      state.verify = {
-        authorFastCmd: fastCmd,
-        authorTimeoutSec: 30,
-        reviewerBuildCmd: buildCmd,
-        reviewerTestCmd: testCmd,
-        reviewerTimeoutSec: 90
-      };
+    let configured = true;
+    let fastCmd = `${pm} test -- {{testTarget}}`;
+    let testCmd = `${pm} test`;
+    if (depNames.includes('vitest')) {
+      fastCmd = 'npx vitest run {{testTarget}} --testTimeout=10000';
+      testCmd = 'npx vitest related {{changedFiles}} --run';
+    } else if (depNames.includes('jest')) {
+      fastCmd = 'npx jest {{testTarget}}';
+      testCmd = 'npx jest --findRelatedTests {{changedFiles}}';
+    } else if (!hasPkgTestScript) {
+      configured = false;
+      fastCmd = 'echo "[Swarm Forge] ERROR: verify.authorFastCmd has no JS/TS test script configured in .agents/forge.json" >&2; exit 2';
+      testCmd = 'echo "[Swarm Forge] ERROR: verify.reviewerTestCmd has no JS/TS test script configured in .agents/forge.json" >&2; exit 2';
     }
+
+    recordSubproject(state, relDir, pm, {
+      configured,
+      authorFastCmd: fastCmd,
+      authorTimeoutSec: 30,
+      reviewerBuildCmd: buildCmd,
+      reviewerTestCmd: testCmd,
+      reviewerTimeoutSec: 90
+    }, ['**/*.ts', '**/*.tsx', '**/*.js', '**/*.jsx', '**/*.mjs', '**/*.cjs', 'package.json', 'tsconfig*.json', 'pnpm-lock.yaml', 'package-lock.json', 'yarn.lock', 'bun.lock', 'bun.lockb']);
+  }
+
+  // 6b. CMake (always detect even if co-located with another language manifest in the same directory)
+  if (fs.existsSync(path.join(dir, 'CMakeLists.txt'))) {
+    recordSubproject(state, relDir, 'cmake', {
+      configured: true,
+      authorFastCmd: ctestRunWithExecutedCheck('-R {{testTarget}}'),
+      authorTimeoutSec: 30,
+      reviewerBuildCmd: 'cmake --build build',
+      reviewerTestCmd: ctestRunWithExecutedCheck(),
+      reviewerTimeoutSec: 90
+    }, ['**/*.c', '**/*.cc', '**/*.cpp', '**/*.cxx', '**/*.h', '**/*.hh', '**/*.hpp', 'CMakeLists.txt', '**/CMakeLists.txt', '**/*.cmake']);
+  }
+
+  // 6c. Make (fallback only when directory had no higher-priority language/build manifest)
+  if (state.subprojects.length === beforeCount && fs.existsSync(path.join(dir, 'Makefile'))) {
+    recordSubproject(state, relDir, 'make', {
+      configured: true,
+      authorFastCmd: 'make test TARGET={{testTarget}}',
+      authorTimeoutSec: 30,
+      reviewerBuildCmd: 'make build',
+      reviewerTestCmd: 'make test',
+      reviewerTimeoutSec: 90
+    }, ['**/*.c', '**/*.cc', '**/*.cpp', '**/*.cxx', '**/*.h', '**/*.hh', '**/*.hpp', 'Makefile', '**/Makefile', '*.mk', '**/*.mk']);
   }
 
   // 7. Infra signals from Compose files
@@ -358,36 +451,17 @@ function deriveGrillFocus(projectKind) {
   return ['public-api', 'edge-inputs', 'error-handling', 'backward-compatibility'];
 }
 
-function detectBuildFallback(rootDir, state) {
-  if (state.primaryTool) return;
-  if (fs.existsSync(path.join(rootDir, 'CMakeLists.txt'))) {
-    state.primaryTool = 'cmake';
-    state.verify = {
-      authorFastCmd: 'ctest --test-dir build -R {{testTarget}} --output-on-failure',
-      authorTimeoutSec: 30,
-      reviewerBuildCmd: 'cmake --build build',
-      reviewerTestCmd: 'ctest --test-dir build --output-on-failure',
-      reviewerTimeoutSec: 90
-    };
-  } else if (fs.existsSync(path.join(rootDir, 'Makefile'))) {
-    state.primaryTool = 'make';
-    state.verify = {
-      authorFastCmd: 'make test TARGET={{testTarget}}',
-      authorTimeoutSec: 30,
-      reviewerBuildCmd: 'make build',
-      reviewerTestCmd: 'make test',
-      reviewerTimeoutSec: 90
-    };
-  } else {
-    state.primaryTool = 'custom';
-    state.verify = {
-      authorFastCmd: 'echo "TODO: configure verify.authorFastCmd in .agents/forge.json"',
-      authorTimeoutSec: 30,
-      reviewerBuildCmd: 'echo "TODO: configure verify.reviewerBuildCmd in .agents/forge.json"',
-      reviewerTestCmd: 'echo "TODO: configure verify.reviewerTestCmd in .agents/forge.json"',
-      reviewerTimeoutSec: 90
-    };
-  }
+function detectBuildFallback(state) {
+  if (state.subprojects.length > 0) return;
+  state.primaryTool = 'custom';
+  state.verify = {
+    configured: false,
+    authorFastCmd: 'echo "[Swarm Forge] ERROR: verify.authorFastCmd is not configured in .agents/forge.json" >&2; exit 2',
+    authorTimeoutSec: 30,
+    reviewerBuildCmd: 'echo "[Swarm Forge] ERROR: verify.reviewerBuildCmd is not configured in .agents/forge.json" >&2; exit 2',
+    reviewerTestCmd: 'echo "[Swarm Forge] ERROR: verify.reviewerTestCmd is not configured in .agents/forge.json" >&2; exit 2',
+    reviewerTimeoutSec: 90
+  };
 }
 
 const candidateRoots = collectCandidateRoots(targetRoot);
@@ -397,17 +471,24 @@ const state = {
   infra: new Set(),
   primaryTool: '',
   verify: null,
+  subprojects: [],
   tsAstGraph: false
 };
 
 for (const dir of candidateRoots) {
-  analyzeDirectory(dir, state);
+  analyzeDirectory(dir, targetRoot, state);
 }
-// Also check root compose files if candidateRoots didn't include root (impossible since root is always [0])
-detectBuildFallback(targetRoot, state);
+detectBuildFallback(state);
 
 const projectKind = classifyProjectKind(state.languages, state.frameworks, state.infra);
 const grillFocus = deriveGrillFocus(projectKind);
+const verifyBlock = state.subprojects.length > 1
+  ? {
+      ...state.verify,
+      configured: state.subprojects.every((s) => s.verify.configured),
+      subprojects: state.subprojects
+    }
+  : state.verify;
 
 const forgeProfile = {
   schemaVersion: 1,
@@ -418,7 +499,7 @@ const forgeProfile = {
   infra: [...state.infra],
   buildTool: state.primaryTool,
   grillFocus,
-  verify: state.verify,
+  verify: verifyBlock,
   review: {
     strategy: 'codex-cli',
     defaultReviewerModel: 'gemini-4-neon-high',
@@ -427,9 +508,10 @@ const forgeProfile = {
     preVerifyWithFlash: true,
     claudeMaxRounds: 1,
     codexModel: 'gpt-6.2-sol',
-    codexReasoningEffort: 'high',
+    codexReasoningEffort: 'medium',
+    codexServiceTier: 'default',
     codexMaxRounds: 1,
-    codexTimeoutSec: 180
+    codexTimeoutSec: 300
   },
   reviewGuardrails: [],
   optionalScanners: {
@@ -453,103 +535,21 @@ if (!fs.existsSync(forgeJsonPath)) {
   forgeJsonUpdated = true;
 }
 
-// Always preserve existing semantic Wiki files (never overwrite even with --force)
-const createdWikiFiles = [];
-const hasGeneratedDir = fs.existsSync(path.join(wikiDir, '_generated'));
+// Always preserve existing semantic Wiki files via unified helper (never overwrite even with --force)
+const stackSummary = [
+  forgeProfile.languages.join(', ') || 'TBD',
+  forgeProfile.frameworks.join(', '),
+  forgeProfile.infra.join(', ')
+]
+  .filter(Boolean)
+  .join(' / ');
 
-const indexPath = path.join(wikiDir, 'INDEX.md');
-if (!fs.existsSync(indexPath)) {
-  const optionalGeneratedLines = hasGeneratedDir
-    ? [
-        `- [组件变体与符号索引](./_generated/COMPONENT_INDEX.md) — TS/JS 自动提取（可选增强）`,
-        `- [模块依赖图谱](./_generated/MODULE_GRAPH.md) — TS/JS 自动生成拓扑与核心枢纽`
-      ]
-    : [
-        `- _（若项目启用 TS/JS AST 增强，运行 \`scan_ts_graph.mjs\` 后会在此出现 \`_generated/\` 链接；非 TS 仓库默认使用 \`rg\` 检索调用方评估爆炸半径）_`
-      ];
-
-  fs.writeFileSync(
-    indexPath,
-    [
-      `# 项目架构与知识图谱总索引（Wiki Index）`,
-      ``,
-      `> 本目录由 **Swarm Forge** 维护：结合项目画像 [forge.json](../forge.json) 与增量编译型语义词条，消除跨会话失忆与重复造轮子。`,
-      ``,
-      `## 1. 结构与复用必查索引`,
-      `- [项目技术画像与验证契约](../forge.json) — 技术栈、受影响构建/测试命令模板与 \`reviewGuardrails\` 红线`,
-      `- [系统技术约定与设计模式](./SYSTEM_PATTERNS.md) — 分层边界、既有复用资产、数据/错误处理规范`,
-      `- [高频踩坑与错题本](./PITFALLS.md) — **编码与 Review 前必读，防止重犯历史扣分项**`,
-      ...optionalGeneratedLines,
-      ``,
-      `## 2. 核心高危模块 / High-Impact Modules（修改前必查爆炸半径）`,
-      `| 模块 / 文件路径 | 职责说明 | 主要上游调用方（可用 \`rg\` 核查） |`,
-      `| :--- | :--- | :--- |`,
-      `| _待补充_ | _例如：公共认证、分布式锁、全局错误码、基础 UI 原语_ | _待补充_ |`,
-      ``,
-      `## 3. 业务域词条（Domains）`,
-      `_随着功能迭代在 \`./domains/\` 下按模块沉淀，原位更新当前设计，不记流水账。_`,
-      ``
-    ].join('\n'),
-    'utf8'
-  );
-  createdWikiFiles.push('INDEX.md');
-}
-
-const patternsPath = path.join(wikiDir, 'SYSTEM_PATTERNS.md');
-if (!fs.existsSync(patternsPath)) {
-  const stackSummary = [
-    forgeProfile.languages.join(', ') || 'TBD',
-    forgeProfile.frameworks.join(', '),
-    forgeProfile.infra.join(', ')
-  ]
-    .filter(Boolean)
-    .join(' / ');
-
-  fs.writeFileSync(
-    patternsPath,
-    [
-      `# 系统技术约定与复用模式（System Patterns）`,
-      ``,
-      `> 探测技术栈：\`${stackSummary}\`（构建工具：\`${forgeProfile.buildTool}\`）。待首次任务或 \`repo-wiki\` 技能结合源码补全（原位精炼更新，控制在 150 行以内）：`,
-      ``,
-      `## 1. 架构分层与模块边界约定（Architecture & Layering）`,
-      `- **目录与分层结构**：_待补充（如 Controller / Domain Service / Repository 或模块边界）_`,
-      `- **单向依赖规则**：_待补充_`,
-      ``,
-      `## 2. 可复用核心抽象（Services / Components / Utils / DTOs）`,
-      `- **既有共享服务与工具包**：_待补充（新增 Helper/Util/Service/Component 前先查此处与 \`rg\`）_`,
-      `- **扩展约定**（如 UI \`variant/slot\` 或后端策略/适配器扩展方式）：_待补充_`,
-      ``,
-      `## 3. 数据访问、状态流转与错误处理约定`,
-      `- **数据库/事务/缓存规范**：_待补充_`,
-      `- **统一异常、错误码与外部调用超时**：_待补充_`,
-      ``,
-      `## 4. 项目红线与增量开发禁区`,
-      `- 严禁绕过既有基础设施封装重复造轮子；重构时必须同批清理旧入口，禁止留下“同一件事两套并存写法”。`,
-      `- 建议将最硬性的红线同步写入 \`.agents/forge.json\` 的 \`reviewGuardrails\` 数组中，供每次 Review 强制核查。`,
-      ``
-    ].join('\n'),
-    'utf8'
-  );
-  createdWikiFiles.push('SYSTEM_PATTERNS.md');
-}
-
-const pitfallsPath = path.join(wikiDir, 'PITFALLS.md');
-if (!fs.existsSync(pitfallsPath)) {
-  fs.writeFileSync(
-    pitfallsPath,
-    [
-      `# 项目高频踩坑与错题本（Pitfalls & Guardrails）`,
-      ``,
-      `> 本文件记录历次 \`strict-review\` 打回暴露出的真实项目易错点（原位去重合并，严控在 30 条以内，不记日期流水账）。所有 Author 动工前必读：`,
-      ``,
-      `- _暂无历史打回记录；首次发生 Review 返修后由 \`wiki\` 节点自动提炼沉淀。_`,
-      ``
-    ].join('\n'),
-    'utf8'
-  );
-  createdWikiFiles.push('PITFALLS.md');
-}
+const createdWikiFiles = ensureWikiSkeleton({
+  targetRoot,
+  wikiDir,
+  stackSummary,
+  buildTool: forgeProfile.buildTool
+});
 
 console.log(
   JSON.stringify({
@@ -562,6 +562,8 @@ console.log(
       frameworks: forgeProfile.frameworks,
       infra: forgeProfile.infra,
       buildTool: forgeProfile.buildTool,
+      verifyConfigured: forgeProfile.verify.configured,
+      subprojectsCount: state.subprojects.length,
       reviewStrategy: forgeProfile.review.strategy,
       tsAstGraph: forgeProfile.optionalScanners.tsAstGraph
     },

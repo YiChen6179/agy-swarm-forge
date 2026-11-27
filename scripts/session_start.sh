@@ -40,12 +40,30 @@ emit_msg() {
   fi
 }
 
-if [ -f "$WS/.agents/forge.json" ] || [ -f "$WS/.agents/wiki/INDEX.md" ]; then
-  GEN_NOTE=""
-  if [ -d "$WS/.agents/wiki/_generated" ]; then
-    GEN_NOTE="（另检测到 _generated/ 可选图谱索引）"
-  fi
+HAS_FORGE=0
+HAS_WIKI=0
+[ -f "$WS/.agents/forge.json" ] && HAS_FORGE=1
+[ -f "$WS/.agents/wiki/INDEX.md" ] && HAS_WIKI=1
+
+GEN_NOTE=""
+if [ -d "$WS/.agents/wiki/_generated" ]; then
+  GEN_NOTE="（另检测到 _generated/ 可选图谱索引）"
+fi
+
+if [ "$HAS_FORGE" -eq 1 ] && [ "$HAS_WIKI" -eq 1 ]; then
   MSG="[Swarm Forge] 当前工作区已初始化项目画像与知识库 ($WS/.agents/forge.json、.agents/wiki/INDEX.md、SYSTEM_PATTERNS.md、PITFALLS.md)${GEN_NOTE}。功能开发、修改或 Review 前请优先读取它们，复用既有抽象并按 forge.json 执行有界验证。"
+  emit_msg "$MSG"
+  exit 0
+fi
+
+if [ "$HAS_FORGE" -eq 0 ] && [ "$HAS_WIKI" -eq 1 ]; then
+  MSG="[Swarm Forge] 检测到已有旧版知识库 ($WS/.agents/wiki/INDEX.md)${GEN_NOTE}，但缺少项目画像 .agents/forge.json。请先激活 repo-wiki 技能运行 init_forge_profile.mjs 补齐 forge.json（会完整保留既有 Wiki 文档）。"
+  emit_msg "$MSG"
+  exit 0
+fi
+
+if [ "$HAS_FORGE" -eq 1 ] && [ "$HAS_WIKI" -eq 0 ]; then
+  MSG="[Swarm Forge] 检测到已有项目画像 ($WS/.agents/forge.json)，但缺少 .agents/wiki/INDEX.md。请激活 repo-wiki 技能运行 init_forge_profile.mjs 初始化语义 Wiki 骨架（不会覆盖已有 forge.json）。"
   emit_msg "$MSG"
   exit 0
 fi

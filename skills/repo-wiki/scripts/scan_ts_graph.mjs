@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { buildGraphViewerHtml } from './render_graph_viewer.mjs';
+import { ensureWikiSkeleton } from './wiki_skeleton.mjs';
 
 const targetRoot = path.resolve(process.argv[2] || process.cwd());
 if (!fs.existsSync(targetRoot)) {
@@ -689,59 +690,13 @@ const viewerHtml = buildGraphViewerHtml({
 });
 fs.writeFileSync(path.join(genDir, 'graph-viewer.html'), viewerHtml, 'utf8');
 
-// 7D. Initialize semantic Wiki templates ONLY if missing
-const indexPath = path.join(wikiDir, 'INDEX.md');
-if (!fs.existsSync(indexPath)) {
-  fs.writeFileSync(indexPath, [
-    `# 项目架构与知识图谱总索引（Wiki Index）`,
-    ``,
-    `> 本目录由 **Swarm Forge** 维护：\`_generated/\` 为 AST 脚本确定性提取，其余文档为迭代过程中持续增量编译的语义词条。`,
-    ``,
-    `## 1. 结构与复用必查索引`,
-    `- [组件变体与 Hooks 清单](./_generated/COMPONENT_INDEX.md) — **新建任何组件/Hook 前必查**`,
-    `- [模块依赖图谱与爆炸半径](./_generated/MODULE_GRAPH.md) — **跨模块改动与定位实现必查**`,
-    `- [交互式可视化架构看板](./_generated/graph-viewer.html) — **面向人类：浏览器直接打开查看 L1 模块拓扑 / L2 爆炸半径 / L3 组件变体库**`,
-    `- [系统技术约定与设计模式](./SYSTEM_PATTERNS.md) — 状态管理、接口请求、样式与变体扩展规范`,
-    `- [高频踩坑与错题本](./PITFALLS.md) — **编码与 Review 前必读，防止重犯历史扣分项**`,
-    ``,
-    `## 2. 业务域词条（Domains）`,
-    `_随着功能迭代在 \`./domains/\` 下按模块沉淀，原位更新当前设计，不记流水账。_`,
-    ``
-  ].join('\n'), 'utf8');
-}
-
-const patternsPath = path.join(wikiDir, 'SYSTEM_PATTERNS.md');
-if (!fs.existsSync(patternsPath)) {
-  fs.writeFileSync(patternsPath, [
-    `# 系统技术约定与复用模式（System Patterns）`,
-    ``,
-    `> 待首次任务或 \`repo-wiki\` 技能根据真实代码补全以下核心约定（保持精炼，原位更新）：`,
-    ``,
-    `## 1. UI 组件与样式变体规范`,
-    `- **基础组件目录**：_待补充_`,
-    `- **变体扩展方式**（如 \`variant\` 联合类型 / \`cva\` / 插槽 Props）：_待补充_`,
-    ``,
-    `## 2. 状态流转与数据请求约定`,
-    `- **全局/局部状态**：_待补充_`,
-    `- **API 调用与错误处理封装**：_待补充_`,
-    ``,
-    `## 3. 增量开发禁区`,
-    `- 严禁绕过既有请求层裸写 \`fetch\` 或脱离基础组件库重复造弹窗/表格/按钮。`,
-    ``
-  ].join('\n'), 'utf8');
-}
-
-const pitfallsPath = path.join(wikiDir, 'PITFALLS.md');
-if (!fs.existsSync(pitfallsPath)) {
-  fs.writeFileSync(pitfallsPath, [
-    `# 项目高频踩坑与错题本（Pitfalls & Guardrails）`,
-    ``,
-    `> 本文件记录历次 \`strict-review\` 打回暴露出的真实项目易错点（原位去重合并，严控在 30 条以内，不记日期流水账）。所有 Author 动工前必读：`,
-    ``,
-    `- _暂无历史打回记录；首次发生 Review 返修后由 \`wiki\` 节点自动提炼沉淀。_`,
-    ``
-  ].join('\n'), 'utf8');
-}
+// 7D. Initialize unified semantic Wiki templates ONLY if missing
+ensureWikiSkeleton({
+  targetRoot,
+  wikiDir,
+  stackSummary: 'TypeScript / JavaScript',
+  buildTool: 'ts-ast'
+});
 
 console.log(JSON.stringify({
   ok: true,

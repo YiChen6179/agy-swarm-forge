@@ -47,7 +47,7 @@ description: >-
 
 ### Phase 1：建群与切片（首回合快速启动，立即返回 `open_board`）
 
-1. 若尚未生成 `.agents/forge.json`，先运行 `repo-wiki` 的 `init_forge_profile.mjs`（或读取已存在的 `.agents/forge.json`），确认 `verify`、`review` 策略与 `reviewGuardrails`。
+1. 若尚未生成 `.agents/forge.json`，先运行 `repo-wiki` 的 `init_forge_profile.mjs`（或读取已存在的 `.agents/forge.json`），确认 `review` 策略与 `reviewGuardrails`；单项目仓库确认 `verify.configured !== false`（若存在 `verify.subprojects` 多子项目混合仓，**不在 Phase 1 因无关未配置子项目阻塞启动**，延后至影响面映射时按实际命中子项目校验 `configured !== false`）。若为 Git 仓库，先记录当前基线提交 `BASE_SHA=$(git --no-optional-locks rev-parse HEAD)`（供多作者合入或已提交变更后准确计算全量 Diff）。
 2. 用 `swarm{action: "title", title: "<简短任务名>"}` 命名蜂巢，按 `.agents/forge.json -> review.strategy` 为 `reviewer` 绑定对应模型（`codex-cli` 绑定 `gemini-3.8-flash-medium` 调度壳）。
 3. **文件所有权硬隔离**：按不重叠的文件/模块边界切分 `author-*`（严禁两个 Author 改同一批文件！）。
    - 若你在 `grill-spec` 阶段已摸清复用关系和文件边界，首回合可直接添加 `author-*`、`reviewer`、`wiki`（大型仓库或需 Claude Pre-Verify 时同步添加 `scout`）。
@@ -68,7 +68,7 @@ description: >-
 
 严格执行**两级有界验证**：
 1. **`author-*` 严禁跑全仓测试套件或重型全量构建**！
-2. **仅跑本领域定点测试**：严格读取 `.agents/forge.json` 的 `verify.authorFastCmd` 与 `verify.authorTimeoutSec`（默认 `<= 30s`），只针对当前改动模块或测试目标运行局部验证（无单测的纯文案/样式微调免跑测试，交由终审统一把关）。
+2. **仅跑本领域定点测试（与 Test-Exempt 免测边界）**：严格读取 `.agents/forge.json` 的 `verify.authorFastCmd` 与 `verify.authorTimeoutSec`（默认 `<= 30s`），只针对当前改动模块或测试目标运行局部验证。若 `.agents/forge.json` 包含 `verify.subprojects`（多语言/多子项目混合仓），必须与 Phase 3 复用同一套 **`path` 前缀 + `fileGlobs` 过滤规则**（如同目录同时存在 `go.mod` 与 `CMakeLists.txt` 时，仅改 `.cpp` 必须精准命中 `cmake` 子项目）匹配对应的 `subprojects[].verify.authorFastCmd`，并确认其 `configured !== false`。**免测红线（Test-Exempt Policy）**：仅“纯文档/注释/文案/静态样式”且零可执行代码、脚本或配置清单改动的任务可豁免测试（须在交接信息与 `--verify-summary` 中明确标注 `test-exempt` 依据）；其余所有代码/脚本/配置改动均须至少实际执行 `>= 1` 条非 skipped 测试。
 3. 若使用 `workspace: "share"`，在各自工作区完成清晰 Commit 并在面板报出分支/提交信息后移交后续门禁。
 
 ### Phase 3：有界验证门禁 + 跨家族只读终审（最多 2 轮熔断）
@@ -76,20 +76,28 @@ description: >-
 1. **合入与唯一一次有界集成验证**：
    - 若多 Author 使用了 `workspace: "share"`，先将各分支干净合入集成工作区。
    - **在 `codex-cli`（默认）或 `tiered-codex` 高危路径下**：
-     1. 挂在 `gemini-3.8-flash-medium` 上的 `reviewer` 先读取 `.agents/forge.json` 执行 `verify.reviewerBuildCmd` 与 `verify.reviewerTestCmd`（硬超时 `60s~90s`，按 `git diff` 与 `rg`/`graph.json` 影响面收敛）；
+     1. 挂在 `gemini-3.8-flash-medium` 上的 `reviewer` 先锁定评审快照并收集完整变更文件清单：
+        - **Pre-Verify 快照绑定（防 TOCTOU）**：执行构建/测试前先采集当前快照摘要：
+          ```bash
+          SNAP=$(node "<strict-review目录>/scripts/review_with_codex.mjs" "<repoRoot>" --base="<BASE_SHA>" --print-snapshot | node -e "process.stdout.write(JSON.parse(require('fs').readFileSync(0,'utf8')).snapshotDigest)")
+          ```
+        - **变更文件清单（含 Rename/Copy 源目标双路径）**：合并 `git --no-optional-locks -c core.quotepath=false diff --name-status -z "$BASE_SHA" HEAD`、`--cached`、unstaged `diff --name-status -z`（对 `R*`/`C*` 记录**同时提取 `oldPath` 与 `newPath`**）及 `ls-files -z --others --exclude-standard` 去重，用同一份文件清单驱动预检与终审：
+        - 若存在 `verify.subprojects`（多子项目混合仓）：将该清单逐条按 `path` 前缀**与 `fileGlobs` 扩展名/清单过滤**映射到所有命中的 `verify.subprojects`（同目录下共存多生态如 `go.mod` + `CMakeLists.txt` 时仅跑命中生态，避免跨目录 Move 或无关子项目误跳/误跑；存在实质变更却无法映射到任何子项目、或命中 `configured === false` 的子项目时立即中止放行，禁止跳过或默认绿灯）；
+        - 若为单项目仓库：确认 `verify.configured !== false` 并执行 `verify.reviewerBuildCmd` 与 `verify.reviewerTestCmd`（硬超时 `60s~90s`，按影响面收敛）；
+        - **非免测实跑铁律**：除非全部改动严格满足 Phase 2 的 `test-exempt` 纯文档/注释/文案/静态样式条件并已显式记录，否则构建与测试命令均须确认实际执行了 `>= 1` 条非 skipped 测试（0 条执行或仅 skipped 均判为 Pre-Verify 失败）。
      2. **红灯即刻打回**：构建或单测失败时直接 `@author-*` 修复——**严禁在红灯时调用 Codex CLI**；
-     3. **绿灯调用 Codex GPT 终审**：运行：
+     3. **绿灯调用 Codex GPT 终审**：务必同时传入前置记录的基线 `--base="<BASE_SHA>"` 与 Pre-Verify 前采集的 `--snapshot="$SNAP"`（若 Pre-Verify 期间或之后工作区发生变化、或未传 `--base` 导致 Diff 为空，脚本会安全中止）：
         ```bash
-        node "<strict-review目录>/scripts/review_with_codex.mjs" "<repoRoot>" --spec="<spec路径>" --round=1 --verify-summary="<构建与单测通过摘要>"
+        node "<strict-review目录>/scripts/review_with_codex.mjs" "<repoRoot>" --base="<BASE_SHA>" --snapshot="$SNAP" --spec="<spec路径>" --round=1 --verify-summary="<构建与单测通过摘要>"
         ```
         将返回的结构化裁决原样发到 Swarm 面板。若命令返回非零错误（未安装/未登录/超时/限流），立即触发兜底，切换为 `gemini-4-neon-high` / `gemini-4-carbon-high` 独立完成审查并在面板说明。
    - **在 `tiered` 高危 Claude 路径下**：由 `scout`（`gemini-3.8-flash-medium`）先跑绿有界验证并输出 `< 3000 tokens` Pre-Review Packet，再唤醒 Claude 5.5 审查，禁止 Claude 重复跑构建/测试命令且定向读文件不超过 2~3 个。
    - **在纯 Gemini 审查路径下**：直接由 `gemini-4-neon-high`（或 `carbon-high`）完成一次有界验证与只读审查。
 2. **返修闭环、“质疑前提（Attack the Premise）”与最多 2 轮熔断**：
-   - **Round 1 未满 90 分（或含 Blocker/Major）**：`reviewer` 直接 `@author-*` 给出精确修复指令；
+   - **Round 1 未达 `PASS`（得分 < 90 分或含 `[Blocker]` / `[Major]`）**：`reviewer` 直接 `@author-*` 给出精确修复指令；
    - **Round 2 复核交回 Gemini（不重复消耗 GPT/Claude 二审额度）**：当 `codexMaxRounds: 1`（或 `claudeMaxRounds: 1`）时，`author-*` 修复后由 `reviewer-r2`（`gemini-4-neon-high`）对照 Round 1 Blocker/Major 清单与最新 `git diff` 逐项复核并重跑一次有界验证（除非配置把 MaxRounds 设为 `2`）；
-   - **Round 2 仍未满 90 分（触发熔断，严禁进入第 3 轮盲修！）**：`@coordinator [ESCALATE after 2 rounds]`。主控必须先执行 **Attack the Premise**——写出前两轮修复共同依赖的底层假设并检验该假设本身是否错误（架构形状错则推倒重画，不在烂底座上打补丁），随后将 `Hydrogen` 升级为 `Neon High` 收敛，或用 `ask_question` 请用户拍板。
-3. **达到 >= 90 分且有界集成验证全绿**：唤醒 `@wiki` 执行知识库与错题本同步。
+   - **Round 2 仍未达 `PASS`（得分 < 90 分或仍含 `[Blocker]` / `[Major]`，触发熔断，严禁进入第 3 轮盲修！）**：`@coordinator [ESCALATE after 2 rounds]`。主控必须先执行 **Attack the Premise**——写出前两轮修复共同依赖的底层假设并检验该假设本身是否错误（架构形状错则推倒重画，不在烂底座上打补丁），随后将 `Hydrogen` 升级为 `Neon High` 收敛，或用 `ask_question` 请用户拍板。
+3. **裁决为 `PASS`（`>= 90` 分、零 `[Blocker]` / `[Major]` 且有界集成验证全绿）**：唤醒 `@wiki` 执行知识库与错题本同步。
 
 ### Phase 4：Wiki 与错题本增量回写，干净收尾
 

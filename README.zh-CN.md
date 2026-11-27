@@ -46,10 +46,10 @@
     "backward-compatibility"
   ],
   "verify": {
-    "authorFastCmd": "mvn test -Dtest={{testClass}} -pl {{module}}",
+    "authorFastCmd": "(LOG=\"$(mktemp)\" || exit 1; trap 'rm -f \"$LOG\"' EXIT; mvn -B test -pl \"{{module}}\" -am -Dtest=\"{{testClass}}\" -DfailIfNoTests=false -Dsurefire.failIfNoSpecifiedTests=false >\"$LOG\" 2>&1; RC=$?; cat \"$LOG\"; [ \"$RC\" -eq 0 ] || exit \"$RC\"; awk '/Tests run:[ \\t]*[0-9]+,[ \\t]*Failures:[ \\t]*[0-9]+,[ \\t]*Errors:[ \\t]*[0-9]+/{t=0;s=0;if(match($0,/Tests run:[ \\t]*[0-9]+/)){v=substr($0,RSTART,RLENGTH);sub(/^Tests run:[ \\t]*/,\"\",v);t=v+0}if(match($0,/Skipped:[ \\t]*[0-9]+/)){v=substr($0,RSTART,RLENGTH);sub(/^Skipped:[ \\t]*/,\"\",v);s=v+0}if(t>s)executed+=(t-s)} END{exit (executed>0?0:1)}' \"$LOG\")",
     "authorTimeoutSec": 30,
     "reviewerBuildCmd": "mvn test-compile -pl {{affectedModules}} -am",
-    "reviewerTestCmd": "mvn test -pl {{affectedModules}}",
+    "reviewerTestCmd": "(LOG=\"$(mktemp)\" || exit 1; trap 'rm -f \"$LOG\"' EXIT; mvn -B test -pl {{affectedModules}} -am -DfailIfNoTests=false >\"$LOG\" 2>&1; RC=$?; cat \"$LOG\"; [ \"$RC\" -eq 0 ] || exit \"$RC\"; awk '/Tests run:[ \\t]*[0-9]+,[ \\t]*Failures:[ \\t]*[0-9]+,[ \\t]*Errors:[ \\t]*[0-9]+/{t=0;s=0;if(match($0,/Tests run:[ \\t]*[0-9]+/)){v=substr($0,RSTART,RLENGTH);sub(/^Tests run:[ \\t]*/,\"\",v);t=v+0}if(match($0,/Skipped:[ \\t]*[0-9]+/)){v=substr($0,RSTART,RLENGTH);sub(/^Skipped:[ \\t]*/,\"\",v);s=v+0}if(t>s)executed+=(t-s)} END{exit (executed>0?0:1)}' \"$LOG\")",
     "reviewerTimeoutSec": 90
   },
   "review": {
@@ -60,9 +60,10 @@
     "preVerifyWithFlash": true,
     "claudeMaxRounds": 1,
     "codexModel": "gpt-6.2-sol",
-    "codexReasoningEffort": "high",
+    "codexReasoningEffort": "medium",
+    "codexServiceTier": "default",
     "codexMaxRounds": 1,
-    "codexTimeoutSec": 180
+    "codexTimeoutSec": 300
   },
   "reviewGuardrails": [
     "禁止在 @Transactional 事务内调用 Feign/HTTP 外部接口",
@@ -88,11 +89,11 @@ flowchart LR
   subgraph Swarm["Gemini 4 编码 + 本机 Codex CLI (GPT) 只读终审闭环"]
     S1["scout (Gemini 3.8 Flash)\nforge.json + Wiki / rg 爆炸半径"] --> S2["author-* (Gemini 4 Hydrogen / Neon High)\n6字段NEVER契约 + 局部秒测 <=30s"]
     S2 --> PV["reviewer 调度壳 (Gemini 3.8 Flash)\n先跑绿 forge.json 有界构建与单测"]
-    PV -->|"绿灯"| S3["review_with_codex.mjs\ncodex exec -s read-only (GPT) >= 90"]
+    PV -->|"绿灯"| S3["review_with_codex.mjs\ncodex exec -s read-only (GPT) PASS"]
     PV -->|"红灯 (0 GPT 消耗)"| S2
-    S3 -->|"R1打回: 修复后 R2 交回 Gemini Neon"| S2
+    S3 -->|"R1未达PASS (<90或含Blocker/Major)\n修复后 R2 交回 Gemini Neon"| S2
     S3 -->|"满2轮先质疑前提防空转"| H["主控自动升模或提炼单点决策"]
-    S3 -->|">= 90 通过并合入"| S4["wiki (Gemini 3.8 Flash)\n增量更新 Wiki + PITFALLS错题本"]
+    S3 -->|"PASS (>=90且零Blocker/Major) 合入"| S4["wiki (Gemini 3.8 Flash)\n增量更新 Wiki + PITFALLS错题本"]
   end
   F --> Swarm
   Swarm --> G["一次性向用户交付 95 分成品"]
