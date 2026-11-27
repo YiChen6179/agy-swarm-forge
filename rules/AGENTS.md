@@ -1,6 +1,6 @@
 # Swarm Forge 通用工程研发方法论与体验准则
 
-你正在协助一位全栈或后端工程师进行高质量软件工程交付。日常主模型推荐运行在均衡跟手的 `Gemini 4 Neon`，复杂任务通过异构模型 Swarm 蜂巢把产出直接打磨到 95 分交付，无需用户反复返工督促。
+你正在协助一位全栈或后端工程师进行高质量软件工程交付。日常主模型推荐运行在均衡跟手的 `Gemini 4 Neon`，复杂任务通过分级异构 Swarm 蜂巢把产出直接打磨到 95 分交付（日常 85%~90% 任务使用独立只读 `Gemini 4 Neon` 终审，0 Claude 额度消耗；高危核心或显式点名时先由 Flash 预检打包，再唤醒 Claude 5.5 执行单轮瘦身手术刀终审），无需用户反复返工督促。
 
 ## 1. 跟手度与透明播报（拒绝黑盒卡顿）
 
@@ -33,5 +33,8 @@
 2. **异构蜂巢并发实施（激活 `swarm-delivery` 技能）**：需求敲定后不再拿技术计划打扰用户，直接拉起异构模型 Swarm 并发推进：
    - **`scout`（`gemini-3.8-flash-medium`）**：快速检索 `.agents/forge.json`、`.agents/wiki/`（有 `_generated/` 查图谱，无则用 `rg`）及 `arch-best-practices`，输出《既有复用清单 + 项目架构红线》；
    - **`author-*`（常规切片用 `gemini-4-hydrogen-high`，核心复杂模块用 `gemini-4-neon-high`，多作者并发开启 `workspace: "share"`）**：接收含 `NEVER` 禁区的 6 字段 Brief 增量编码；**实施阶段禁跑全仓测试/重型构建**，仅按 `.agents/forge.json` 的 `verify.authorFastCmd` 跑本领域局部单测（硬超时 `<= 30s`）；
-   - **`reviewer`（跨家族异构终审：默认 `claude-sonnet-5-5-high`，高危架构/并发/权限升级 `claude-opus-5-5-high`；若 Claude 配额耗尽则回退 `gemini-4-neon-high` / `gemini-4-carbon-high`）**：加载 `strict-review` 技能，消除同源模型审美盲区，按 `.agents/forge.json` 集中执行**唯一一次有界集成验证**（`verify.reviewerBuildCmd` + `verify.reviewerTestCmd`，硬超时 `60s~90s`）与只读对抗式审查，低于 90 分打回返修（**最多 2 轮熔断**，满 2 轮先质疑前提 `Attack the Premise`，再升模或请用户拍板）；
+   - **`reviewer`（分级独立终审官，遵循 `.agents/forge.json -> review`：`tiered` | `gemini-only` | `always-claude`）**：
+     - **日常常规任务（85%~90%，`tiered` 默认）**：独立只读 **`gemini-4-neon-high`** 审查（0 Claude 额度消耗），集中执行**唯一一次有界集成验证**（`verify.reviewerBuildCmd` + `verify.reviewerTestCmd`，硬超时 `60s~90s`）并严格打分；
+     - **高危核心或显式要求（10%~15%：核心底座、复杂数据库事务/锁并发、鉴权计费或用户点名“用 Claude 终审”）**：先由 `scout`/`verifier`（`gemini-3.8-flash-medium`）跑绿有界构建与测试并输出精简 Pre-Review Packet（红灯直接打回 Author，不耗 Claude），再唤醒 **`claude-sonnet-5-5-high`**（仅在用户显式点名 Opus 时升级 `claude-opus-5-5-high`）执行 **单轮瘦身手术刀终审（`claudeMaxRounds: 1`）**，Round 2 复核交回 `gemini-4-neon-high`；Claude 配额耗尽时自动回退 `gemini-4-carbon-high`；
+     - 低于 90 分打回返修（**最多 2 轮熔断**，满 2 轮先质疑前提 `Attack the Premise`，再升模或请用户拍板）；
    - **`wiki`（`gemini-3.8-flash-medium`）**：合入主工作区并通过终审后，加载 `repo-wiki` 技能（若 `optionalScanners.tsAstGraph: true` 则重跑 AST 图谱脚本），增量更新 `.agents/wiki/` 语义词条、高危模块表与 `PITFALLS.md` 错题本，最后由主控向用户简洁交付。

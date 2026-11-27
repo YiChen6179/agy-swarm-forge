@@ -419,6 +419,14 @@ const forgeProfile = {
   buildTool: state.primaryTool,
   grillFocus,
   verify: state.verify,
+  review: {
+    strategy: 'tiered',
+    defaultReviewerModel: 'gemini-4-neon-high',
+    highRiskReviewerModel: 'claude-sonnet-5-5-high',
+    quotaFallbackModel: 'gemini-4-carbon-high',
+    preVerifyWithFlash: true,
+    claudeMaxRounds: 1
+  },
   reviewGuardrails: [],
   optionalScanners: {
     tsAstGraph: state.tsAstGraph
@@ -550,6 +558,7 @@ console.log(
       frameworks: forgeProfile.frameworks,
       infra: forgeProfile.infra,
       buildTool: forgeProfile.buildTool,
+      reviewStrategy: forgeProfile.review.strategy,
       tsAstGraph: forgeProfile.optionalScanners.tsAstGraph
     },
     wikiDir: path.relative(targetRoot, wikiDir),
