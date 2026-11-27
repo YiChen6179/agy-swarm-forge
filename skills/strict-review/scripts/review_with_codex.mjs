@@ -313,7 +313,7 @@ function main() {
   const forge = readJsonSafe(path.join(repoRoot, '.agents', 'forge.json'));
   const reviewCfg = forge?.review || {};
 
-  const model = opts.model || reviewCfg.codexModel || '';
+  const model = opts.model || reviewCfg.codexModel || 'gpt-6.2-sol';
   const effort = opts.effort || reviewCfg.codexReasoningEffort || 'high';
   const timeoutSec = Math.max(15, Number(opts.timeout || reviewCfg.codexTimeoutSec || 180) || 180);
 

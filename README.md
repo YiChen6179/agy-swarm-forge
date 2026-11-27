@@ -58,7 +58,7 @@
     "quotaFallbackModel": "gemini-4-carbon-high",
     "preVerifyWithFlash": true,
     "claudeMaxRounds": 1,
-    "codexModel": "",
+    "codexModel": "gpt-6.2-sol",
     "codexReasoningEffort": "high",
     "codexMaxRounds": 1,
     "codexTimeoutSec": 180
