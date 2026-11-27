@@ -420,12 +420,16 @@ const forgeProfile = {
   grillFocus,
   verify: state.verify,
   review: {
-    strategy: 'tiered',
+    strategy: 'codex-cli',
     defaultReviewerModel: 'gemini-4-neon-high',
     highRiskReviewerModel: 'claude-sonnet-5-5-high',
     quotaFallbackModel: 'gemini-4-carbon-high',
     preVerifyWithFlash: true,
-    claudeMaxRounds: 1
+    claudeMaxRounds: 1,
+    codexModel: '',
+    codexReasoningEffort: 'high',
+    codexMaxRounds: 1,
+    codexTimeoutSec: 180
   },
   reviewGuardrails: [],
   optionalScanners: {

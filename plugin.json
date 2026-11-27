@@ -1,12 +1,12 @@
 {
   "name": "swarm-forge",
   "displayName": "Swarm Forge",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "author": {
     "name": "MICAHFANG",
     "url": "https://github.com/MICAHFANG"
   },
-  "description": "Language-agnostic multi-agent engineering methodology plugin for Google Antigravity (Java, Go, Python, Rust, TypeScript & polyglot): Grill-Me spec contracts, .agents/forge.json project profiles, incremental semantic Wiki & PITFALLS memory, bounded two-tier verification, and quota-smart tiered Swarm execution (Gemini 4 default review + lean pre-verified 1-round Claude 5.5 escalation on high-risk changes).",
+  "description": "Language-agnostic multi-agent engineering methodology plugin for Google Antigravity (Java, Go, Python, Rust, TypeScript & polyglot): Grill-Me spec contracts, .agents/forge.json project profiles, incremental semantic Wiki & PITFALLS memory, bounded two-tier verification, and cross-family Swarm execution (Gemini 4 builders + local Codex CLI GPT read-only review with zero Claude quota required).",
   "logo": "assets/logo.svg",
   "repository": {
     "type": "git",

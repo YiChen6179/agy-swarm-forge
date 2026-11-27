@@ -45,7 +45,7 @@ node "<本技能目录>/scripts/init_forge_profile.mjs" "<项目根目录绝对�
 node "<本技能目录>/scripts/init_forge_profile.mjs" "<项目根目录绝对路径>" --force
 ```
 
-脚本会生成 `.agents/forge.json` 及 `.agents/wiki/` 初始骨架（`INDEX.md`、`SYSTEM_PATTERNS.md`、`PITFALLS.md`）。生成后请核对 `.agents/forge.json` 中的 `verify` 命令模板（如 Maven 多模块 `-pl` 参数、Gradle 子项目名、测试过滤方式）是否贴合当前仓库真实脚本，并按需调整 `review` 分级策略（默认 `tiered`：日常用 `gemini-4-neon-high`，高危才走 Flash 预检 + 单轮瘦身 Claude；可选 `gemini-only` 或 `always-claude`）及 `reviewGuardrails` 硬红线。
+脚本会生成 `.agents/forge.json` 及 `.agents/wiki/` 初始骨架（`INDEX.md`、`SYSTEM_PATTERNS.md`、`PITFALLS.md`）。生成后请核对 `.agents/forge.json` 中的 `verify` 命令模板（如 Maven 多模块 `-pl` 参数、Gradle 子项目名、测试过滤方式）是否贴合当前仓库真实脚本，并按需调整 `review` 策略（默认 `codex-cli`：由本机已登录 Codex CLI / GPT 执行跨家族只读终审；可选 `tiered-codex`、`tiered` 或 `gemini-only`）及 `reviewGuardrails` 硬红线。
 
 ### 2. 爆炸半径检索与可选 TS/JS AST 图谱增强
 
