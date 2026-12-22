@@ -13,13 +13,13 @@ description: >-
 ## 运行模式自适配（先查 `.agents/forge.json -> review.strategy`）
 
 1. **外部 Codex CLI 跨家族审查模式（`codex-cli` 默认，或 `tiered-codex` 高危路径）**：
-   - 挂在 `gemini-3.8-flash-medium` 上的 `reviewer` 调度壳按三步执行：
+   - 挂在 `gemini-4-neon-medium` 上的 `reviewer` 调度壳按三步执行：
      1. **先锁定快照并跑唯一一次有界验证**：
         - 执行构建/测试前先采集当前快照摘要（防 Pre-Verify 与 GPT 审查之间的 TOCTOU 漂移）：
           ```bash
           SNAP=$(node "<本技能目录>/scripts/review_with_codex.mjs" "<项目根目录>" --base="<BASE_SHA>" --print-snapshot | node -e "process.stdout.write(JSON.parse(require('fs').readFileSync(0,'utf8')).snapshotDigest)")
           ```
-        - 按 `.agents/forge.json` 执行 `verify.reviewerBuildCmd` 与 `verify.reviewerTestCmd`（硬超时 `verify.reviewerTimeoutSec`，默认 `60s~90s`；若存在 `verify.subprojects` 则按第 5.3 节规则映射命中子项目）。若编译或测试失败，**禁止调用 Codex CLI**，直接输出 `CHANGES_REQUESTED` 并 `@author-*` 修复；
+        - 按 `.agents/forge.json` 执行 `verify.reviewerBuildCmd` 与 `verify.reviewerTestCmd`（硬超时 `verify.reviewerTimeoutSec`，默认 `60s~90s`；若存在 `verify.subprojects` 则按第 5.4 节规则映射命中子项目）。若编译或测试失败，**禁止调用 Codex CLI**，直接输出 `CHANGES_REQUESTED` 并 `@author-*` 修复；
      2. **绿灯后调用本机 GPT 只读终审**：执行同级脚本 [review_with_codex.mjs](./scripts/review_with_codex.mjs)（在多作者分支合入或已有本地提交后，**必须传入前置基线 `--base="<BASE_SHA>"` 与 `--snapshot="$SNAP"`**，确保完整纳入已提交改动且工作树相对 Pre-Verify 零漂移）：
         ```bash
         node "<本技能目录>/scripts/review_with_codex.mjs" "<项目根目录>" \

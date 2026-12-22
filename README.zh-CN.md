@@ -109,7 +109,7 @@ flowchart LR
 | **`scout` / `wiki`** | `gemini-3.8-flash-medium` | 低延迟查阅 `forge.json` / Wiki / `rg` 爆炸半径，及收尾知识库增量回写 |
 | **`author-<slice>`（常规工兵）** | `gemini-4-hydrogen-high` | 高速完成常规业务切片、扩展既有服务/组件抽象与局部单测 |
 | **`author-<core>`（核心攻坚）** | `gemini-4-neon-high` | 处理复杂跨模块建模、数据库事务与并发锁链路、底层抽象改造 |
-| **`reviewer`（跨家族终审官）** | **Round 1（`codex-cli` 默认）**：`gemini-3.8-flash-medium` 跑绿验证后调用本机 **`codex exec -s read-only`（ChatGPT/GPT）**<br>**Round 2 复核**：`gemini-4-neon-high`<br>*(不可用时自动回退 `gemini-4-neon/carbon-high`；另可选 `tiered-codex`、`tiered`、`gemini-only`)* | 用本机已登录 ChatGPT 的 OpenAI GPT 模型与 Gemini 4 编码工兵形成正交跨家族审查，0 Claude 消耗；构建与跑测由 Flash 承接，GPT 只专注架构与缺陷分析 |
+| **`reviewer`（跨家族终审官）** | **Round 1（`codex-cli` 默认）**：`gemini-4-neon-medium` 跑绿验证后调用本机 **`codex exec -s read-only`（ChatGPT/GPT）**<br>**Round 2 复核**：`gemini-4-neon-high`<br>*(不可用时自动回退 `gemini-4-neon/carbon-high`；另可选 `tiered-codex`、`tiered`、`gemini-only`)* | 用本机已登录 ChatGPT 的 OpenAI GPT 模型与 Gemini 4 编码工兵形成正交跨家族审查，0 Claude 消耗；构建与跑测由 `gemini-4-neon-medium` 稳定承接，GPT 只专注架构与缺陷分析 |
 
 ---
 

@@ -21,7 +21,7 @@ description: >-
 └── wiki/
     ├── INDEX.md                  # 知识库总入口（导航 + 核心高危模块表，LLM 增量维护）
     ├── SYSTEM_PATTERNS.md        # 分层架构、既有共享抽象清单、数据/缓存/错误处理规范
-    ├── PITFALLS.md               # 高频踩坑与 Review 打回错题本（严控 <= 30 条，原位去重更新）
+    ├── PITFALLS.md               # 高频踩坑与错题本（主键因果格式，>20 条触发裁剪，硬上限 <= 30 条）
     ├── domains/                  # 按业务域/核心特性划分的语义词条卡片（按需创建，增量覆写）
     │   └── <domain>.md
     └── _generated/               # [可选 TS/JS 增强] 由 scan_ts_graph.mjs 自动生成，禁止手改
@@ -76,7 +76,10 @@ node "<本技能目录>/scripts/init_forge_profile.mjs" "<项目根目录绝对�
 2. **像维护百科词条一样“原位编译更新”，严禁追加流水账（No Changelog Bloat）**：
    - 若新增或扩展了关键抽象、接口契约或业务域规则，直接原位更新 `.agents/wiki/SYSTEM_PATTERNS.md` 或 `.agents/wiki/domains/<domain>.md` 的当前状态描述；
    - 若删除或合并了旧模块，直接从词条中清理过时描述；
-   - **提炼 Review 错题本与结构化加固（`PITFALLS.md`）**：若本次开发曾被 `reviewer` 打回，将该项目的真实易错点浓缩为 1 行“禁止 X $\rightarrow$ 必须 Y”写入 `.agents/wiki/PITFALLS.md`（总条目严控 **<= 30 条**，绝不记日期流水账）。**重要**：若同类失误在 `PITFALLS.md` 出现过 $\ge 2$ 次，说明纯文字提醒无效——必须在汇报中建议按 **“架构收拢唯一入口 > 静态类型/编译锁死 > Lint/脚本门禁 > 行为测试”** 的优先级固化进代码或 `.agents/forge.json -> reviewGuardrails`，固化后移除该文字规则；
+   - **提炼 Review 错题本与防冲突裁剪（`PITFALLS.md`）**：
+     - **记根因不记日志**：若本次开发曾被 `reviewer` 打回，必须按 `- **[domain/topic]** Why: <机制根因> | Rule: <禁止 X -> 必须 Y>` 格式写入（写清“为什么错”而非“哪次错了”，绝不记日期流水账）；
+     - **同主键覆写防打架（Keyed Supersede）**：写入前必查现有条目，若已存在相同 `[domain/topic]` 或近似说法，**直接整条覆写淘汰旧表述**，严禁同一毛病并存多套互相打架的说法；
+     - **满 20 条强制裁剪 + 结构化退出**：当条目 **> 20 条**（或周度巡检时），执行一次全量裁剪——合并同源条目、解决冲突只留最新权威说法，并将反复出现 $\ge 2$ 次的失误推动按 **“架构收拢唯一入口 > 静态类型/编译锁死 > Lint/脚本门禁 > 行为测试”** 固化进代码或 `.agents/forge.json -> reviewGuardrails`，固化后立即从 `PITFALLS.md` 删除该文字规则（硬上限 `<= 30` 条）；
    - 同步更新 `.agents/wiki/INDEX.md` 中的域词条链接表。
 
 ### 5. 可选：周度自我进化巡检（配合 Antigravity `/schedule`）

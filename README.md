@@ -108,7 +108,7 @@ flowchart LR
 | **`scout` / `wiki`** | `gemini-3.8-flash-medium` | Low-latency reuse discovery, `rg`/wiki inspection, and post-merge wiki & `PITFALLS.md` compilation |
 | **`author-<slice>`** | `gemini-4-hydrogen-high` | High-velocity execution for standard slices, extending existing services/components, and fast local tests |
 | **`author-<core>`** | `gemini-4-neon-high` | Workhorse for complex cross-module state, DB transactions, concurrency/locking, and core abstractions |
-| **`reviewer`** | **Round 1 (`codex-cli` default)**: `gemini-3.8-flash-medium` shell runs bounded build/tests, then invokes **`codex exec -s read-only` (ChatGPT/GPT)**<br>**Round 2 fix-check**: `gemini-4-neon-high`<br>*(Fallback if Codex unavailable: `gemini-4-neon-high` / `carbon-high`; also configurable as `tiered-codex`, `tiered`, or `gemini-only`)* | Pairs Gemini 4 builders with an orthogonal OpenAI GPT reviewer using your existing local ChatGPT login—zero Claude quota needed—while Flash pre-runs builds/tests so GPT spends tokens strictly on architectural & defect analysis |
+| **`reviewer`** | **Round 1 (`codex-cli` default)**: `gemini-4-neon-medium` shell runs bounded build/tests, then invokes **`codex exec -s read-only` (ChatGPT/GPT)**<br>**Round 2 fix-check**: `gemini-4-neon-high`<br>*(Fallback if Codex unavailable: `gemini-4-neon-high` / `carbon-high`; also configurable as `tiered-codex`, `tiered`, or `gemini-only`)* | Pairs Gemini 4 builders with an orthogonal OpenAI GPT reviewer using your existing local ChatGPT login—zero Claude quota needed—while `gemini-4-neon-medium` reliably pre-runs builds/tests so GPT spends tokens strictly on architectural & defect analysis |
 
 ---
 

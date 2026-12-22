@@ -22,18 +22,18 @@ description: >-
 | **复用侦察官** | `scout` | `gemini-3.8-flash-medium` | `inherit` | 秒查 `.agents/forge.json`、`.agents/wiki/`（无 `_generated/` 则用 `rg`）与 `arch-best-practices` 发布复用清单与高危模块边界 |
 | **常规编码/领域单测工兵** | `author-<slice>` | `gemini-4-hydrogen-high` | 多作者并发用 `share`，单作者用 `inherit` | 负责常规业务切片、扩展既有服务/组件/抽象、补齐本领域局部单测（**禁跑全仓测试**） |
 | **核心攻坚工兵** | `author-<core>` | `gemini-4-neon-high` | 多作者并发用 `share`，单作者用 `inherit` | 负责复杂跨模块数据建模、事务/分布式锁/高并发链路与底层抽象改造（**禁跑全仓测试**） |
-| **独立对抗终审官** | `reviewer`（二轮复核用 `reviewer-r2`） | 按 `forge.json -> review.strategy` 选型（见下表） | `inherit` | 执行唯一一次有界集成验证并产出 100 分只读审查裁决；`codex-cli` 模式下挂轻量 `gemini-3.8-flash-medium` 调度壳驱动本机 GPT 审查 |
+| **独立对抗终审官** | `reviewer`（二轮复核用 `reviewer-r2`） | 按 `forge.json -> review.strategy` 选型（见下表） | `inherit` | 执行唯一一次有界集成验证并产出 100 分只读审查裁决；`codex-cli` 模式下挂 `gemini-4-neon-medium` 稳定调度壳驱动本机 GPT 审查 |
 | **知识库记忆官** | `wiki` | `gemini-3.8-flash-medium` | `inherit` | 代码合入主工作区并通过终审后，加载 `repo-wiki` 增量编译更新语义 Wiki 与 `PITFALLS.md`（若启用 TS AST 则重跑扫描脚本） |
 
 **`.agents/forge.json -> review.strategy` 四种可选策略（默认 `codex-cli`）**：
 
 1. **`strategy: "codex-cli"`（默认，0 Claude 额度 + 本机 ChatGPT/GPT 跨家族终审）**：
-   - `reviewer` 使用轻量 **`gemini-3.8-flash-medium`** 作为调度壳：先跑通 `.agents/forge.json` 有界构建与测试（红灯直接打回 Author），全绿后运行 `strict-review/scripts/review_with_codex.mjs` 调用本机 `codex exec -s read-only` 让 GPT 出具 Round 1 审查裁决并原样发到面板；
+   - `reviewer` 使用 **`gemini-4-neon-medium`** 作为稳定调度壳：先可靠跑通 `.agents/forge.json` 有界构建与测试（红灯直接打回 Author），全绿后运行 `strict-review/scripts/review_with_codex.mjs` 调用本机 `codex exec -s read-only` 让 GPT 出具 Round 1 审查裁决并原样发到面板；
    - **`codexMaxRounds: 1`（默认）**：若 Round 1 GPT 给出 `CHANGES_REQUESTED`，`author-*` 修复后交由 `reviewer-r2`（`gemini-4-neon-high`）逐项核对修复并重跑有界验证（不重复消耗 GPT 额度；如团队希望二审也走 GPT，可将 `codexMaxRounds` 改为 `2`）；
    - **自动兜底**：若 `review_with_codex.mjs` 返回非零退出码（本机未装 `codex`、未登录、超限或超时），`reviewer` 在面板注明原因并自动回退到独立 `gemini-4-neon-high`（高危任务使用 `gemini-4-carbon-high`）完成审查。
 2. **`strategy: "tiered-codex"`（日常纯 Gemini + 高危/点名才用 Codex GPT）**：
    - 日常 85%~90% 常规任务直接由 `reviewer`（`gemini-4-neon-high`）独立只读审查；
-   - 仅当命中高危条件（核心高 Fan-In 底座、复杂数据库事务/锁并发、鉴权计费、或用户点名“用 GPT/Codex 审”）时，走上述 `gemini-3.8-flash-medium` + `review_with_codex.mjs` 跨家族审查。
+   - 仅当命中高危条件（核心高 Fan-In 底座、复杂数据库事务/锁并发、鉴权计费、或用户点名“用 GPT/Codex 审”）时，走上述 `gemini-4-neon-medium` + `review_with_codex.mjs` 跨家族审查。
 3. **`strategy: "tiered"`（日常纯 Gemini + 高危单轮瘦身 Claude 5.5）**：
    - 日常 85%~90% 任务用 `gemini-4-neon-high`；高危 10%~15% 或用户点名“用 Claude 终审”时，先由 `scout`（`gemini-3.8-flash-medium`）跑绿构建测试并打包 `< 3000 tokens` 的 Pre-Review Packet，再唤醒 `claude-sonnet-5-5-high`（仅显式点名 Opus 时用 `claude-opus-5-5-high`）做单轮手术刀审查（`claudeMaxRounds: 1`），Round 2 复核交回 `gemini-4-neon-high`；Claude 配额耗尽自动回退 `gemini-4-carbon-high`。
 4. **`strategy: "gemini-only"`（纯 Gemini 零外部依赖流）**：
@@ -48,7 +48,7 @@ description: >-
 ### Phase 1：建群与切片（首回合快速启动，立即返回 `open_board`）
 
 1. 若尚未生成 `.agents/forge.json`，先运行 `repo-wiki` 的 `init_forge_profile.mjs`（或读取已存在的 `.agents/forge.json`），确认 `review` 策略与 `reviewGuardrails`；单项目仓库确认 `verify.configured !== false`（若存在 `verify.subprojects` 多子项目混合仓，**不在 Phase 1 因无关未配置子项目阻塞启动**，延后至影响面映射时按实际命中子项目校验 `configured !== false`）。若为 Git 仓库，先记录当前基线提交 `BASE_SHA=$(git --no-optional-locks rev-parse HEAD)`（供多作者合入或已提交变更后准确计算全量 Diff）。
-2. 用 `swarm{action: "title", title: "<简短任务名>"}` 命名蜂巢，按 `.agents/forge.json -> review.strategy` 为 `reviewer` 绑定对应模型（`codex-cli` 绑定 `gemini-3.8-flash-medium` 调度壳）。
+2. 用 `swarm{action: "title", title: "<简短任务名>"}` 命名蜂巢，按 `.agents/forge.json -> review.strategy` 为 `reviewer` 绑定对应模型（`codex-cli` 绑定 `gemini-4-neon-medium` 调度壳）。
 3. **文件所有权硬隔离**：按不重叠的文件/模块边界切分 `author-*`（严禁两个 Author 改同一批文件！）。
    - 若你在 `grill-spec` 阶段已摸清复用关系和文件边界，首回合可直接添加 `author-*`、`reviewer`、`wiki`（大型仓库或需 Claude Pre-Verify 时同步添加 `scout`）。
 4. **每个 Worker 的 `brief` 必须采用标准化 6 字段契约**（Worker 看不到主对话历史，自由发挥极易漏边界！）：
@@ -76,7 +76,7 @@ description: >-
 1. **合入与唯一一次有界集成验证**：
    - 若多 Author 使用了 `workspace: "share"`，先将各分支干净合入集成工作区。
    - **在 `codex-cli`（默认）或 `tiered-codex` 高危路径下**：
-     1. 挂在 `gemini-3.8-flash-medium` 上的 `reviewer` 先锁定评审快照并收集完整变更文件清单：
+     1. 挂在 `gemini-4-neon-medium` 上的 `reviewer` 先锁定评审快照并收集完整变更文件清单：
         - **Pre-Verify 快照绑定（防 TOCTOU）**：执行构建/测试前先采集当前快照摘要：
           ```bash
           SNAP=$(node "<strict-review目录>/scripts/review_with_codex.mjs" "<repoRoot>" --base="<BASE_SHA>" --print-snapshot | node -e "process.stdout.write(JSON.parse(require('fs').readFileSync(0,'utf8')).snapshotDigest)")
@@ -104,6 +104,6 @@ description: >-
 1. `wiki` Worker 加载 `repo-wiki` 技能：
    - 若 `.agents/forge.json` 中 `optionalScanners.tsAstGraph === true`，重跑 `scan_ts_graph.mjs` 更新 `_generated/`；其他语言同步核对 `.agents/wiki/INDEX.md` 的高危模块表；
    - 增量更新 `.agents/wiki/SYSTEM_PATTERNS.md` 或 `domains/<domain>.md` 中新增的公共抽象/契约/业务规则词条；
-   - **错题本沉淀**：若本次面板记录中曾发生过 Review 打回（Round 1 未一次过），将该次失误的共性根因浓缩成 1 条精炼防坑规则原位合入 `.agents/wiki/PITFALLS.md`（总长严控在 30 条以内），完成后 `@coordinator` 汇报。
+   - **错题本根因沉淀与裁剪**：若本次面板记录中曾发生过 Review 打回（Round 1 未一次过），按 `- **[domain/topic]** Why: <机制根因> | Rule: <禁止 X -> 必须 Y>` 格式原位覆写同主键条目写入 `.agents/wiki/PITFALLS.md`（绝不记日期日志、绝不并存多套近似说法；若条目 `> 20` 条顺手执行一次冲突裁剪与过期规则淘汰，硬上限 `30` 条），完成后 `@coordinator` 汇报。
 2. 主控回收并 `kill` 已完成使命的临时工作区 Worker（确认改动已落地主工作区后再 `kill`！若启用了 `monitor` 先发 `[done] <summary>`）。
 3. **向用户简洁交付**：先给结论，列出复用/扩展了哪些既有服务或组件、改了哪几个关键文件、有界验证结果、审查模型路径（Codex GPT / Gemini Neon / 瘦身 Claude）与最终得分，控制在极简篇幅内。
