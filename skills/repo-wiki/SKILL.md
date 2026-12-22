@@ -1,87 +1,112 @@
 ---
 name: repo-wiki
 description: >-
-  初始化与增量维护通用代码仓库的 Layer 2 项目画像（`.agents/forge.json`）与语义知识库（`.agents/wiki/`），
-  并在检测到 TS/JS 项目时可选调用 AST 图谱扫描器与离线交互看板。当工作区缺少 `.agents/forge.json` / `.agents/wiki/`、
-  用户要求扫描项目结构，或在完成功能迭代收尾需要同步架构记忆与错题本时激活此技能。
+  初始化和增量维护项目画像 .agents/forge.json 与语义知识库 .agents/wiki/。
+  用于仓库接入、结构扫描、公共契约变化及交付后的知识回写。
 ---
 
-# 通用仓库知识库与项目画像技能（`repo-wiki`）
+# 项目知识编译
 
-本技能通过 **Layer 2 项目画像契约（`.agents/forge.json`）+ 增量编译型业务 Wiki（Karpathy `llm-wiki` 模式）**，让任何语言栈（Java / Go / Python / Rust / TS / 混合仓）都能沉淀项目复用资产、高危底座边界、有界验证命令与历史错题本。
+维护项目当前事实，帮助后续 Agent 快速找到既有能力、工程约束与历史根因。
 
-对于 TypeScript / JavaScript 仓库，还保留了零外部依赖的确定性 AST 图谱扫描器作为**可选增强器**。
+通用方法留在插件，项目特有知识写入 Layer 2。
 
-## 目录结构约定（项目根目录下）
+## 1. 知识归属
 
-```text
-.agents/
-├── forge.json                    # Layer 2 项目画像：语言/框架/基础设施、grillFocus、有界验证命令、review 分级策略、reviewGuardrails 红线
-├── specs/                        # grill-spec 落盘的极简需求验收契约（30~60 行）
-└── wiki/
-    ├── INDEX.md                  # 知识库总入口（导航 + 核心高危模块表，LLM 增量维护）
-    ├── SYSTEM_PATTERNS.md        # 分层架构、既有共享抽象清单、数据/缓存/错误处理规范
-    ├── PITFALLS.md               # 高频踩坑与错题本（主键因果格式，>20 条触发裁剪，硬上限 <= 30 条）
-    ├── domains/                  # 按业务域/核心特性划分的语义词条卡片（按需创建，增量覆写）
-    │   └── <domain>.md
-    └── _generated/               # [可选 TS/JS 增强] 由 scan_ts_graph.mjs 自动生成，禁止手改
-        ├── COMPONENT_INDEX.md
-        ├── MODULE_GRAPH.md
-        ├── graph.json
-        └── graph-viewer.html
-```
+| 路径 | 唯一职责 |
+| :--- | :--- |
+| `.agents/forge.json` | 项目画像、验证命令、审查策略与强制约束 |
+| `.agents/wiki/INDEX.md` | 知识导航、核心入口与高影响模块 |
+| `.agents/wiki/SYSTEM_PATTERNS.md` | 项目架构、共享抽象、语言与框架惯例 |
+| `.agents/wiki/domains/<domain>.md` | 业务规则、领域契约及关键状态变化 |
+| `.agents/wiki/PITFALLS.md` | 尚未被工程机制消除的高价值错误根因 |
 
----
+`.agents/specs/` 由 `grill-spec` 维护。
+Wiki 引用相关契约，不复制整份需求或交付历史。
 
-## 操作流程
+## 2. 初始化项目画像
 
-### 1. 运行 Layer 2 项目画像初始化脚本
-
-在目标工作区运行本技能自带的 [init_forge_profile.mjs](./scripts/init_forge_profile.mjs)（零外部依赖，自动探测 Maven / Gradle / Go / Python / Rust / TS-JS 及 Docker Compose 信号）：
+使用 [init_forge_profile.mjs](./scripts/init_forge_profile.mjs)：
 
 ```bash
 node "<本技能目录>/scripts/init_forge_profile.mjs" "<项目根目录绝对路径>"
-# 如需根据最新依赖重算 .agents/forge.json（不会覆盖已有 .agents/wiki/ 语义文档）：
-node "<本技能目录>/scripts/init_forge_profile.mjs" "<项目根目录绝对路径>" --force
 ```
 
-脚本会生成 `.agents/forge.json` 及 `.agents/wiki/` 初始骨架（`INDEX.md`、`SYSTEM_PATTERNS.md`、`PITFALLS.md`）。生成后请核对 `.agents/forge.json` 中的 `verify` 命令模板（如 Maven 多模块 `-pl` 参数、Gradle 子项目名、测试过滤方式）是否贴合当前仓库真实脚本，并按需调整 `review` 策略（默认 `codex-cli`：由本机已登录 Codex CLI / GPT 执行跨家族只读终审；可选 `tiered-codex`、`tiered` 或 `gemini-only`）及 `reviewGuardrails` 硬红线。
+按需使用：
 
-### 2. 爆炸半径检索与可选 TS/JS AST 图谱增强
+- `--force`：重新探测依赖与验证命令，保留已有审查策略、项目红线及 Wiki。
+- `--reset`：恢复画像默认模板，保留 Wiki。仅在明确要求重置时使用。
 
-- **通用仓库（Java / Go / Python / Rust 等，或未开启 AST 增强）**：
-  - 查询复用资产与调用方爆炸半径时，直接使用 `rg` 搜索核心类/接口/Service/Util 的引用方；
-  - 将仓库中最关键的共享底座、跨模块核心接口和公共契约登记到 `.agents/wiki/INDEX.md` 的 **“核心高危模块 / High-Impact Modules”** 表中，避免后续改动误伤上游。
-- **可选 TS/JS AST 增强器（仅当 `.agents/forge.json` 中 `optionalScanners.tsAstGraph === true` 时运行）**：
-  - 若需生成精准组件变体索引、模块依赖图和离线 HTML 看板，可运行同级脚本 [scan_ts_graph.mjs](./scripts/scan_ts_graph.mjs)：
-    ```bash
-    node "<本技能目录>/scripts/scan_ts_graph.mjs" "<项目根目录绝对路径>"
-    ```
-  - 该脚本会生成 `_generated/COMPONENT_INDEX.md`、`_generated/MODULE_GRAPH.md`、`graph.json` 与离线交互式看板 `graph-viewer.html`（也可配合内置 `generative_ui` 技能在对话中展示 `graph.json` 拓扑）。
+核对生成的 `.agents/forge.json`：
 
-### 3. 首次初始化语义层（仅当 `SYSTEM_PATTERNS.md` 仍为初始占位符时）
+- 项目类型、实际技术栈、基础设施与 `grillFocus`。
+- `verify` 的命令、参数、测试选择和超时。
+- 混合仓 `verify.subprojects` 的目录边界、`fileGlobs` 及各自验证配置。
+- `review` 与 `reviewGuardrails` 是否符合项目要求。
 
-1. 结合 `.agents/forge.json`、构建文件（如 `pom.xml` / `build.gradle*` / `go.mod` / `pyproject.toml` / `package.json`）及顶层目录结构摸清真实工程布局（若已生成 `_generated/MODULE_GRAPH.md` 则一并参考）。
-2. 抽样阅读 3~5 个最核心的入口、基础服务或公共模块文件，提炼：
-   - 真实分层与依赖方向（如 Controller/Handler $\rightarrow$ Domain Service $\rightarrow$ Repository/Client）；
-   - 既有公共抽象与扩展惯例（如共用 DTO/Util/Service 组织方式、UI 组件 `variant/slot` 约定）；
-   - 数据访问、事务/并发、统一错误码与外部调用超时的项目标准写法。
-3. 将这些事实精炼写入 `.agents/wiki/SYSTEM_PATTERNS.md` 与 `.agents/wiki/INDEX.md`（每个文件严格控制在 **150 行以内**，只写事实与真实路径，不写空话）。
+以仓库真实构建入口和测试行为校准配置。
+无法确认可用的验证项保留 `configured: false`，不得伪造可执行命令。
 
-### 4. 功能迭代后的增量编译回写（Post-Delivery Wiki Update）
+## 3. 建立语义索引
 
-每次完成跨文件新功能、公共抽象扩展或模块重构后：
+首次初始化或语义文档仍为占位内容时：
 
-1. 若 `.agents/forge.json` 开启了 `optionalScanners.tsAstGraph: true`，重跑 `scan_ts_graph.mjs` 刷新 `_generated/`；其他仓库同步检查 `INDEX.md` 的核心高危模块表是否需要增补。
-2. **像维护百科词条一样“原位编译更新”，严禁追加流水账（No Changelog Bloat）**：
-   - 若新增或扩展了关键抽象、接口契约或业务域规则，直接原位更新 `.agents/wiki/SYSTEM_PATTERNS.md` 或 `.agents/wiki/domains/<domain>.md` 的当前状态描述；
-   - 若删除或合并了旧模块，直接从词条中清理过时描述；
-   - **提炼 Review 错题本与防冲突裁剪（`PITFALLS.md`）**：
-     - **记根因不记日志**：若本次开发曾被 `reviewer` 打回，必须按 `- **[domain/topic]** Why: <机制根因> | Rule: <禁止 X -> 必须 Y>` 格式写入（写清“为什么错”而非“哪次错了”，绝不记日期流水账）；
-     - **同主键覆写防打架（Keyed Supersede）**：写入前必查现有条目，若已存在相同 `[domain/topic]` 或近似说法，**直接整条覆写淘汰旧表述**，严禁同一毛病并存多套互相打架的说法；
-     - **满 20 条强制裁剪 + 结构化退出**：当条目 **> 20 条**（或周度巡检时），执行一次全量裁剪——合并同源条目、解决冲突只留最新权威说法，并将反复出现 $\ge 2$ 次的失误推动按 **“架构收拢唯一入口 > 静态类型/编译锁死 > Lint/脚本门禁 > 行为测试”** 固化进代码或 `.agents/forge.json -> reviewGuardrails`，固化后立即从 `PITFALLS.md` 删除该文字规则（硬上限 `<= 30` 条）；
-   - 同步更新 `.agents/wiki/INDEX.md` 中的域词条链接表。
+1. 从目录、依赖清单、构建入口和测试定位项目边界。
+2. 沿核心调用链阅读代表性实现，使用 `rg` 查找引用方。
+3. 提炼分层与依赖方向、公共抽象、扩展惯例、数据与错误处理方式。
+4. 将高影响共享模块、公开契约及关键入口登记到 `INDEX.md`。
+5. 将项目特有的工程约定写入 `SYSTEM_PATTERNS.md`。
 
-### 5. 可选：周度自我进化巡检（配合 Antigravity `/schedule`）
+使用真实路径与符号作为证据锚点。
+入口文档保持精简，领域细节拆入 `domains/`。
 
-若用户希望定期迭代团队规范，可建议创建每周一次的定时任务（运行在 `Gemini 4 Neon`）：读取 `.agents/wiki/PITFALLS.md` 中反复出现的最高频痛点，向用户提议 **唯一 1 条** 最具杠杆率的 `SYSTEM_PATTERNS.md`、`.agents/forge.json -> reviewGuardrails` 或项目级 `.agents/rules/` 改进草案，待用户确认后生效。
+## 4. 增量原位编译
+
+交付通过审查后，依据最终变更及审查发现更新知识库。
+
+- 新增能力：登记权威入口、职责、使用边界与复用方式。
+- 契约变化：原位改写对应词条，移除失效描述。
+- 删除或合并：清理旧入口、引用与索引。
+- 影响面变化：同步高影响模块表及领域链接。
+- 无持续知识价值的变更：不写入。
+
+同一事实只维护一处，其他位置使用链接。
+不追加开发日志，不全文重写未受影响的文档。
+
+若文档与源码冲突，核实当前行为后修正文档。
+未经验证的推断不得写成项目事实。
+
+## 5. PITFALLS.md
+
+交付中出现审查打回时，提炼可复发的机制根因，按以下格式维护：
+
+```markdown
+- **[domain/topic]** Why: <机制根因> | Rule: <禁止 X -> 必须 Y>
+```
+
+### 写入
+
+- `[domain/topic]` 是稳定主键。
+- 同键原位覆写，近义条目合并，冲突规则只保留当前有效结论。
+- 记录因果与可执行规则，不记录日期、人员或修复过程。
+
+### 裁剪
+
+条目超过 20 条时执行全量裁剪：
+
+1. 合并同源条目，删除过期、重复及已被工程机制覆盖的规则。
+2. 优先保留高影响、易复发且尚无自动防护的根因。
+3. 对反复出现 >= 2 次的问题，优先推动结构化防错。
+
+防错机制优先级：
+
+**架构收拢唯一入口 -> 类型或编译约束 -> 静态检查或脚本门禁 -> 行为测试。**
+
+需要修改代码或项目门禁时，提出具体改进项，纳入相应工程变更。
+确认防护已经生效后删除对应文字规则。
+
+`PITFALLS.md` 硬上限 30 条。
+
+## 6. 返回结果
+
+简要报告更新的词条、清理的失效知识、沉淀的根因及仍需处理的配置缺口。

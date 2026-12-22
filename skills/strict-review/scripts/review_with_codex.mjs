@@ -1,8 +1,13 @@
 #!/usr/bin/env node
 /**
  * review_with_codex.mjs
- * Bridges Swarm Forge's strict-review rubric to a locally authenticated OpenAI Codex CLI
+ * Bridges Swarm Forge's strict-review gate to a locally authenticated OpenAI Codex CLI
  * running strictly in read-only sandbox mode (`codex exec -s read-only --ephemeral`).
+ *
+ * Exit codes:
+ *   0 - Valid structured review verdict produced (PASS, CHANGES_REQUESTED, or ESCALATE)
+ *   1 - Integrity, configuration, snapshot, truncation-gate, or report validation failure (do NOT fallback)
+ *   2 - External Codex CLI unavailable (missing binary, timeout, non-zero CLI exit, or empty output; fallback allowed)
  *
  * Usage:
  *   node review_with_codex.mjs [repoRoot] [--spec=path] [--packet=path | --emit-packet=path]
@@ -102,6 +107,17 @@ function parseArgs(argv) {
   return opts;
 }
 
+function compareSemverDesc(a, b) {
+  const pa = String(a).replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+  const pb = String(b).replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+  const len = Math.max(pa.length, pb.length);
+  for (let i = 0; i < len; i++) {
+    const diff = (pb[i] || 0) - (pa[i] || 0);
+    if (diff !== 0) return diff;
+  }
+  return String(b).localeCompare(String(a));
+}
+
 function resolveCodexBinary() {
   const candidates = [];
   if (process.env.PATH) {
@@ -114,7 +130,7 @@ function resolveCodexBinary() {
   const nvmBase = path.join(home, '.nvm', 'versions', 'node');
   if (fs.existsSync(nvmBase)) {
     try {
-      const versions = fs.readdirSync(nvmBase).sort().reverse();
+      const versions = fs.readdirSync(nvmBase).sort(compareSemverDesc);
       for (const ver of versions) {
         candidates.push(path.join(nvmBase, ver, 'bin', 'codex'));
       }
@@ -336,6 +352,9 @@ function runGitDiff(repoRoot, diffArgs) {
     'diff',
     '--no-ext-diff',
     '--no-textconv',
+    '--no-color',
+    '--src-prefix=a/',
+    '--dst-prefix=b/',
     ...diffArgs
   ]);
 }
@@ -431,28 +450,42 @@ function computeGitSnapshot(repoRoot, baseRef = '', excludeRelSet = new Set()) {
   };
 }
 
+const LOCKFILE_BASENAMES = new Set([
+  // JS / TS
+  'package-lock.json',
+  'pnpm-lock.yaml',
+  'yarn.lock',
+  'bun.lockb',
+  'bun.lock',
+  // Rust
+  'Cargo.lock',
+  // Go
+  'go.sum',
+  'go.work.sum',
+  // Python
+  'uv.lock',
+  'poetry.lock',
+  'Pipfile.lock',
+  'pdm.lock',
+  // Java / Gradle / JVM
+  'gradle.lockfile',
+  'verification-metadata.xml',
+  // Ruby / PHP / Dart / Swift / .NET
+  'Gemfile.lock',
+  'composer.lock',
+  'pubspec.lock',
+  'Package.resolved',
+  'packages.lock.json'
+]);
+
 function isLockfilePath(relPath) {
   const clean = relPath.replace(/^"|"$/g, '').trim();
-  const base = path.basename(clean);
-  return (
-    base === 'package-lock.json' ||
-    base === 'pnpm-lock.yaml' ||
-    base === 'yarn.lock' ||
-    base === 'bun.lockb' ||
-    base === 'bun.lock' ||
-    base === 'Cargo.lock'
-  );
+  return LOCKFILE_BASENAMES.has(path.basename(clean));
 }
 
 function isSkippedAssetPath(relPath) {
   const clean = relPath.replace(/^"|"$/g, '').trim();
-  if (/\.(min\.js|min\.css|map|png|jpe?g|gif|webp|ico|pdf|zip|jar|class|woff2?)$/i.test(clean)) {
-    return true;
-  }
-  if (clean.startsWith('.agents/wiki/_generated/') || clean.includes('/.agents/wiki/_generated/')) {
-    return true;
-  }
-  return false;
+  return /\.(min\.js|min\.css|map|png|jpe?g|gif|webp|ico|svgz|pdf|zip|tar|gz|tgz|7z|jar|war|ear|class|pyc|pyo|so|dylib|dll|exe|woff2?|ttf|otf|eot|mp4|webm|mp3|wav)$/i.test(clean);
 }
 
 function getDiffPriorityTier(relPath) {
@@ -493,7 +526,9 @@ function filterAndCapDiffBuckets(buckets, maxChars) {
       const content = isNoise
         ? `${taggedPrefix}${header}\n... [skipped generated / binary / minified asset diff]\n`
         : `${taggedPrefix}${sec}`;
-      const tier = isNoise ? 3 : getDiffPriorityTier(filePath);
+      const isDeletedFile = /^deleted file mode /m.test(sec);
+      const baseTier = isNoise ? 3 : getDiffPriorityTier(filePath);
+      const tier = !isNoise && isDeletedFile && baseTier < 2.5 ? 2.5 : baseTier;
       parsedSections.push({ idx: seq++, tier, scope: bucket.scope, filePath, content });
     }
   }
@@ -530,9 +565,20 @@ function filterAndCapDiffBuckets(buckets, maxChars) {
   };
 }
 
-function collectUntrackedSnippets(repoRoot, maxFiles = 5, maxTotalChars = 12000, excludeRelSet = new Set()) {
+function collectUntrackedSnippets(
+  repoRoot,
+  {
+    maxFiles = 40,
+    maxTotalChars = 40000,
+    maxPerFileChars = 25000,
+    excludeRelSet = new Set()
+  } = {}
+) {
   const raw = runGitStrict(repoRoot, ['ls-files', '-z', '--others', '--exclude-standard']);
-  const files = raw.split('\0').filter((f) => f.length > 0 && !excludeRelSet.has(f));
+  const files = raw
+    .split('\0')
+    .filter((f) => f.length > 0 && !excludeRelSet.has(f))
+    .sort((a, b) => getDiffPriorityTier(a) - getDiffPriorityTier(b) || a.localeCompare(b));
 
   if (files.length === 0) {
     return {
@@ -554,47 +600,55 @@ function collectUntrackedSnippets(repoRoot, maxFiles = 5, maxTotalChars = 12000,
   for (let i = 0; i < files.length; i++) {
     const rel = files[i];
     if (isSkippedAssetPath(rel)) {
-      truncated = true;
-      const msg = `untracked skipped asset/generated file ${rel} omitted`;
+      const msg = `untracked static/binary asset ${rel} skipped`;
       reasons.push(msg);
-      substantiveReasons.push(msg);
       blocks.push(`### Skipped Untracked Asset: \`${rel}\``);
       continue;
     }
 
+    const isLock = isLockfilePath(rel);
     if (shownCount >= maxFiles) {
-      const omittedCount = files.slice(i).length;
-      if (omittedCount > 0) {
-        truncated = true;
-        const msg = `${omittedCount} additional untracked files omitted`;
+      const rest = files.slice(i);
+      const substantiveRest = rest.filter((f) => !isSkippedAssetPath(f) && !isLockfilePath(f));
+      if (rest.length > 0) {
+        const msg = `${rest.length} additional untracked files omitted`;
         reasons.push(msg);
-        substantiveReasons.push(msg);
-        blocks.push(`... (${omittedCount} more untracked files omitted)`);
+        if (substantiveRest.length > 0) {
+          truncated = true;
+          substantiveReasons.push(`${substantiveRest.length} additional untracked source/config files omitted (${substantiveRest.slice(0, 5).join(', ')})`);
+        }
+        blocks.push(`... (${rest.length} more untracked files omitted)`);
       }
       break;
     }
 
     const remaining = maxTotalChars - usedChars;
     if (remaining <= 200) {
-      truncated = true;
+      const rest = files.slice(i);
+      const substantiveRest = rest.filter((f) => !isSkippedAssetPath(f) && !isLockfilePath(f));
       const msg = `untracked files truncated at ${maxTotalChars} total chars (${rel} omitted)`;
       reasons.push(msg);
-      substantiveReasons.push(msg);
+      if (substantiveRest.length > 0) {
+        truncated = true;
+        substantiveReasons.push(msg);
+      }
       break;
     }
 
     const abs = path.join(repoRoot, rel);
-    const perFileCap = Math.min(3500, remaining);
+    const perFileCap = Math.min(isLock ? 2000 : maxPerFileChars, remaining);
     const res = readRegularFileSafe(abs, perFileCap, {
       repoRoot,
       enforceInsideRepo: true,
       preserveLeadingWhitespace: true
     });
     if (res.skippedReason) {
-      truncated = true;
       const msg = `untracked file ${rel} skipped (${res.skippedReason})`;
       reasons.push(msg);
-      substantiveReasons.push(msg);
+      if (res.skippedReason !== 'binary' && !isLock) {
+        truncated = true;
+        substantiveReasons.push(msg);
+      }
       blocks.push(`### Skipped Untracked File: \`${rel}\` (${res.skippedReason})`);
       continue;
     }
@@ -607,10 +661,12 @@ function collectUntrackedSnippets(repoRoot, maxFiles = 5, maxTotalChars = 12000,
       continue;
     }
     if (res.truncated) {
-      truncated = true;
       const msg = `untracked file ${rel} truncated at ${perFileCap} chars`;
       reasons.push(msg);
-      substantiveReasons.push(msg);
+      if (!isLock) {
+        truncated = true;
+        substantiveReasons.push(msg);
+      }
     }
 
     const lineLabel = res.lineCount > 0
@@ -679,7 +735,7 @@ function renderCanonicalPacket({
     diffStat ? `\n${diffStat}` : '',
     '```',
     '',
-    '## 代码 Diff（含 Committed / Staged / Unstaged 作用域标注）',
+    '## 代码 Diff（含作用域标注）',
     diffText ? `\`\`\`diff\n${diffText}\n\`\`\`` : '_无已追踪文件 Diff（仅检查下方新增未追踪文件）。_'
   ];
   if (untrackedText) {
@@ -712,18 +768,22 @@ function collectGitReviewData(
   const statBlocks = [];
 
   if (hasBase && headExists) {
-    const committedStat = runGitDiff(repoRoot, [resolvedBaseSha, 'HEAD', '--stat']).trim();
-    if (committedStat) statBlocks.push(`[committed ${resolvedBaseSha}..HEAD]\n${committedStat}`);
-    buckets.push({ scope: 'committed', rawDiff: runGitDiff(repoRoot, [resolvedBaseSha, 'HEAD']) });
+    const netStat = runGitDiff(repoRoot, [resolvedBaseSha, '--stat']).trim();
+    if (netStat) statBlocks.push(`[net ${resolvedBaseSha}..working-tree]\n${netStat}`);
+    buckets.push({ scope: 'net', rawDiff: runGitDiff(repoRoot, [resolvedBaseSha]) });
+  } else if (headExists) {
+    const netStat = runGitDiff(repoRoot, ['HEAD', '--stat']).trim();
+    if (netStat) statBlocks.push(`[net HEAD..working-tree]\n${netStat}`);
+    buckets.push({ scope: 'net', rawDiff: runGitDiff(repoRoot, ['HEAD']) });
+  } else {
+    const stagedStat = runGitDiff(repoRoot, ['--cached', '--stat']).trim();
+    if (stagedStat) statBlocks.push(`[staged]\n${stagedStat}`);
+    buckets.push({ scope: 'staged', rawDiff: runGitDiff(repoRoot, ['--cached']) });
+
+    const unstagedStat = runGitDiff(repoRoot, ['--stat']).trim();
+    if (unstagedStat) statBlocks.push(`[unstaged]\n${unstagedStat}`);
+    buckets.push({ scope: 'unstaged', rawDiff: runGitDiff(repoRoot, []) });
   }
-
-  const stagedStat = runGitDiff(repoRoot, ['--cached', '--stat']).trim();
-  if (stagedStat) statBlocks.push(`[staged]\n${stagedStat}`);
-  buckets.push({ scope: 'staged', rawDiff: runGitDiff(repoRoot, ['--cached']) });
-
-  const unstagedStat = runGitDiff(repoRoot, ['--stat']).trim();
-  if (unstagedStat) statBlocks.push(`[unstaged]\n${unstagedStat}`);
-  buckets.push({ scope: 'unstaged', rawDiff: runGitDiff(repoRoot, []) });
 
   const diffStat = statBlocks.join('\n\n');
   const diffRes = filterAndCapDiffBuckets(buckets, maxDiffChars);
@@ -733,22 +793,33 @@ function collectGitReviewData(
   const substantiveOmissions = [];
 
   if (diffRes.skippedFiles.length > 0) {
-    const msg = `skipped asset/generated diff (${diffRes.skippedFiles.join(', ')})`;
-    omittedReasons.push(msg);
-    substantiveOmissions.push(msg);
+    omittedReasons.push(`skipped static/binary asset diff (${diffRes.skippedFiles.join(', ')})`);
   }
   if (diffRes.binaryDiffFiles.length > 0) {
-    const msg = `binary/no-text diff (${diffRes.binaryDiffFiles.join(', ')})`;
-    omittedReasons.push(msg);
-    substantiveOmissions.push(msg);
+    omittedReasons.push(`binary/no-text diff (${diffRes.binaryDiffFiles.join(', ')})`);
   }
   if (diffRes.truncated) {
     const msg = `git diff truncated (${diffRes.omittedFiles.join(', ')})`;
     omittedReasons.push(msg);
-    substantiveOmissions.push(msg);
+    const nonLockOmitted = diffRes.omittedFiles.filter((item) => {
+      const colonIdx = item.indexOf(':');
+      const rawName = (colonIdx === -1 ? item : item.slice(colonIdx + 1)).replace(/\s+\(partial\)$/, '');
+      return !isLockfilePath(rawName) && !isSkippedAssetPath(rawName);
+    });
+    if (nonLockOmitted.length > 0) {
+      substantiveOmissions.push(`git diff truncated (${nonLockOmitted.join(', ')})`);
+    }
   }
 
-  const untracked = collectUntrackedSnippets(repoRoot, 5, 12000, excludeRelSet);
+  const untrackedMaxFiles = Math.max(40, Math.floor(maxDiffChars / 2500));
+  const untrackedMaxTotalChars = Math.max(40000, Math.floor(maxDiffChars * 0.8));
+  const untrackedPerFileCap = Math.max(25000, Math.floor(maxDiffChars * 0.5));
+  const untracked = collectUntrackedSnippets(repoRoot, {
+    maxFiles: untrackedMaxFiles,
+    maxTotalChars: untrackedMaxTotalChars,
+    maxPerFileChars: untrackedPerFileCap,
+    excludeRelSet
+  });
   if (untracked.reasons.length > 0) {
     omittedReasons.push(...untracked.reasons);
   }
@@ -793,15 +864,77 @@ function resolveOptionalPath(repoRoot, p) {
   return path.isAbsolute(p) ? p : path.resolve(repoRoot, p);
 }
 
+function normalizePathWithRealParent(targetPath) {
+  if (!targetPath) return '';
+  const abs = path.resolve(targetPath);
+  const dir = path.dirname(abs);
+  const base = path.basename(abs);
+  if (!base || dir === abs) {
+    try {
+      return fs.realpathSync(abs);
+    } catch {
+      return abs;
+    }
+  }
+  const trailing = [base];
+  let cur = dir;
+  while (true) {
+    try {
+      const realCur = fs.realpathSync(cur);
+      return path.join(realCur, ...trailing);
+    } catch (err) {
+      if (!err || (err.code !== 'ENOENT' && err.code !== 'ENOTDIR')) {
+        return abs;
+      }
+      const parent = path.dirname(cur);
+      if (parent === cur) {
+        return abs;
+      }
+      trailing.unshift(path.basename(cur));
+      cur = parent;
+    }
+  }
+}
+
+const EMPTY_FINDING_RE =
+  /^(?:无|暂无|没有|无问题|无阻塞项?|无严重问题|未发现(?:任何)?(?:阻塞|严重)?问题|none|n\/a|nil|0|0\s*(?:项|条|个)|—|-|略)(?:\s*[（(][^）)\n]{0,40}[）)])?\s*[。.;；!！]*$/i;
+
+function countBlockingFindings(report) {
+  const lineRe = /^\s*(?:(?:[-*+]|\d+[.)]|#{1,6})\s+)?[*`]*\[(Blocker|Major)\][*`]*(?:([:：])[*`]+)?(.*)$/i;
+  let count = 0;
+  for (const line of report.split(/\r?\n/)) {
+    const m = line.match(lineRe);
+    if (!m) continue;
+    const hadColon = Boolean(m[2]);
+    const rawTail = m[3] || '';
+    if (!hadColon && rawTail.length > 0 && !/^[\s:：—-]/.test(rawTail)) continue;
+    let body = rawTail.replace(/^[\s:：—-]+/, '').trim();
+    while (body) {
+      const unwrapped = body
+        .replace(/^\*{1,2}(.+?)\*{1,2}$/, '$1')
+        .replace(/^`(.+?)`$/, '$1')
+        .trim();
+      if (unwrapped === body) break;
+      body = unwrapped;
+    }
+    if (!body || EMPTY_FINDING_RE.test(body)) continue;
+    count++;
+  }
+  return count;
+}
+
 function validateCodexReport(report, expectedRound, { blockAutoPass = false, blockReasons = [] } = {}) {
   const firstNonEmpty = report
     .split(/\r?\n/)
     .map((line) => line.trim())
     .find((line) => line.length > 0) || '';
-  const headerRe = /^###\s+\[Review\s+裁决\s*\|\s*Round\s+(1|2)\/2\]\s*得分[：:]\s*(\d{1,3})\/100\s*[—-]\s*(PASS|CHANGES_REQUESTED|ESCALATE)$/;
-  const m = firstNonEmpty.match(headerRe);
+  const modernHeaderRe =
+    /^###\s+Review\s*[·|—-]\s*Round\s+(1|2)\/2\s*[·|—-]\s*(\d{1,3})\/100\s*[·|—-]\s*(PASS|CHANGES_REQUESTED|ESCALATE)$/;
+  const legacyHeaderRe =
+    /^###\s+\[Review\s+裁决\s*\|\s*Round\s+(1|2)\/2\]\s*得分[：:]\s*(\d{1,3})\/100\s*[—-]\s*(PASS|CHANGES_REQUESTED|ESCALATE)$/;
+  const m = firstNonEmpty.match(modernHeaderRe) || firstNonEmpty.match(legacyHeaderRe);
   if (!m) {
-    return 'Missing or malformed first-line verdict header (expected first non-empty line: ### [Review 裁决 | Round <1|2>/2] 得分：<XX>/100 — <PASS | CHANGES_REQUESTED | ESCALATE>).';
+    return 'Missing or malformed first-line verdict header (expected: ### Review · Round <1|2>/2 · <XX>/100 · <PASS | CHANGES_REQUESTED | ESCALATE>).';
   }
 
   const foundRound = m[1];
@@ -815,16 +948,14 @@ function validateCodexReport(report, expectedRound, { blockAutoPass = false, blo
     return `Invalid review score: ${m[2]} (must be 0..100).`;
   }
 
-  const blockingMatches =
-    report.match(/^\s*(?:(?:[-*+]|\d+[.)])\s+)?(?:\*\*)?\[(Blocker|Major)\](?:\*\*)?(?:\s|[:：—-])/gim) || [];
-  const blockingCount = blockingMatches.length;
+  const blockingCount = countBlockingFindings(report);
 
   if (verdict === 'PASS') {
     if (score < 90 || blockingCount > 0) {
       return `Inconsistent PASS verdict: score=${score}, blockingFindings=${blockingCount} (PASS requires score >= 90 and 0 [Blocker]/[Major]).`;
     }
     if (blockAutoPass) {
-      return `Refusing PASS verdict because substantive change context was omitted (${blockReasons.join('; ')}). Provide complete diff/packet or lower --max-diff-chars truncation before accepting PASS.`;
+      return `Refusing PASS verdict because substantive change context was omitted (${blockReasons.join('; ')}). Raise --max-diff-chars or split the review scope so all source changes are inspected before accepting PASS.`;
     }
   } else if (verdict === 'CHANGES_REQUESTED') {
     if (expectedRound !== '1') {
@@ -857,8 +988,8 @@ function buildReviewPrompt({
   diffStat,
   diffText,
   untracked,
-  hasOmittedContext,
-  omittedReasons
+  omittedReasons,
+  substantiveOmissions
 }) {
   const round = opts.round === '2' ? '2' : '1';
   const guardrails = Array.isArray(forge?.reviewGuardrails) && forge.reviewGuardrails.length > 0
@@ -874,45 +1005,48 @@ function buildReviewPrompt({
       ].join('\n')
     : `- Project Root: \`${repoRoot}\` (no .agents/forge.json found)`;
 
-  const readPolicyRule = !hasOmittedContext
-    ? `2. **单轮直出（零工具调用）**：下方已包含本次变更的完整未截断上下文，请直接基于本消息内容完成全部审查，**不要调用任何终端命令或文件读取工具**，单轮直接输出裁决报告。`
-    : `2. **按需极简查代码（存在省略/跳过内容）**：以下上下文存在截断或跳过项（${omittedReasons.join('；')}）。绝大多数问题优先基于下方可见内容判定；仅当怀疑被省略部分隐藏缺陷时最多只读查看 2~3 个文件。**重要：若关键变更内容被省略或跳过且无法验证，严禁盲目给出 \`PASS\`。**`;
-
   const nonPassVerdict = round === '2' ? 'ESCALATE' : 'CHANGES_REQUESTED';
+  const readPolicyRule = substantiveOmissions.length === 0
+    ? `2. **单轮直出（零工具调用）**：下方已包含本次变更的完整可审源码上下文${omittedReasons.length > 0 ? `（另有非核心静态资源或辅助提示：${omittedReasons.join('；')}）` : ''}。请直接基于本消息完成审查，不要调用任何终端命令或文件读取工具。`
+    : `2. **单轮直出（存在实质上下文截断，零工具调用）**：不要调用任何终端命令或文件读取工具。由于以下实质变更被截断或省略（${substantiveOmissions.join('；')}），若无法确认被省略部分不存在缺陷，不得给出 \`PASS\`，请明确指出未审范围并输出 \`${nonPassVerdict}\`。`;
 
   const sections = [
-    `# Swarm Forge — 跨家族只读严苛审查任务 (Round ${round}/2)`,
+    `# Swarm Forge · 独立只读审查 (Round ${round}/2)`,
     ``,
-    `你是独立只读的首席架构师。请严格按照以下 **Swarm Forge \`strict-review\` 五大一票否决门禁（满分 100 分）** 审查当前变更，给出客观、零放水的裁决。`,
+    `请按以下五项门禁（满分 100 分）独立审查当前变更，给出基于证据的结构化裁决。`,
     ``,
-    `## 执行铁律（必须严格遵守）`,
-    `1. **只读且不重跑构建/测试**：你在 \`read-only\` 沙箱运行。严禁修改任何文件；**严禁重新运行 Maven / Gradle / tsc / vitest / pytest / go test 等构建或测试命令**（直接采信下方已验证结果）。`,
+    `## 执行约束`,
+    `1. **只读且不重跑验证**：不得修改文件，不得重新运行任何构建或测试命令，直接采信下方验证证据。`,
     readPolicyRule,
-    `3. **证据制铁律（Proven Findings Only）**：每条 \`[Blocker]\` 或 \`[Major]\` 必须给出真实 \`文件路径:行号\` 及具体失败路径/输入条件，严禁空泛猜测。`,
-    `4. **输出格式铁律**：使用简洁中文 Markdown，严格按如下结构输出（第一行必须是裁决标题）：`,
+    `3. **基于证据**：每条 \`[Blocker]\` 或 \`[Major]\` 必须给出真实 \`文件:行号\`、具体触发条件/调用链、可观察影响及最小修复方向；无法证实的风险单列待确认，不作确定缺陷扣分。`,
+    `4. **输出格式**：使用简洁中文 Markdown，严格以裁决标题作为第一行（省略空的问题类别，不要输出 \`- [Blocker] 无\` 等占位行）：`,
     `\`\`\`markdown`,
-    `### [Review 裁决 | Round ${round}/2] 得分：<XX>/100 — <PASS | ${nonPassVerdict}>`,
+    `### Review · Round ${round}/2 · <XX>/100 · <PASS | ${nonPassVerdict}>`,
     ``,
-    `- **[Blocker]** \`文件路径:行号\` — 问题描述与具体改造指令`,
-    `- **[Major]** \`文件路径:行号\` — 边界漏态 / 事务并发隐患 / 类型健壮性问题 / 回归风险及修复建议`,
-    `- **[Nit]** \`文件路径:行号\` — 可选小优化（不阻塞放行）`,
+    `评分：复用 <x>/25 · 架构 <x>/25 · 契约 <x>/20 · 健壮性 <x>/15 · 验证 <x>/15`,
+    `验证：<基于下方验证摘要的简要结论>`,
+    `审查：Codex CLI`,
+    ``,
+    `- [Blocker] \`文件:行号\` — 触发条件、影响与修复方向`,
+    `- [Major] \`文件:行号\` — 触发条件、影响与修复方向`,
+    `- [Nit] \`文件:行号\` — 非阻塞建议`,
     `\`\`\``,
-    `评分 >= 90 且零 \`[Blocker]\` / \`[Major]\` 才可判 \`PASS\`；否则本次必须判 \`${nonPassVerdict}\`（Round 1 判 \`CHANGES_REQUESTED\`，Round 2 判 \`ESCALATE\`）。`,
+    `裁决规则：总分 >= 90 且零 \`[Blocker]\` / \`[Major]\` 且验证通过才可判 \`PASS\`；否则本次必须判 \`${nonPassVerdict}\`（Round 1 判 \`CHANGES_REQUESTED\`，Round 2 判 \`ESCALATE\`）。`,
     ``,
-    `## 五大评分维度（满分 100）`,
-    `1. **复用度、扩展设计与零双轨腐化（25分）**：严查重复造轮子（本可扩展既有 Service/Util/DTO/组件变体却新建平行实现），以及重构留下新旧两套并存 API。`,
-    `2. **架构分层、数据访问与并发可靠性红线（25分）**：深模块 vs 浅透传、单向依赖、不泄漏底层协议；N+1 查询、外键漏索引、深分页 \`OFFSET\`、**DB 事务（\`@Transactional\` / \`db.transaction\`）内严禁外部 HTTP/RPC 网络 IO**、\`@Transactional\` 自调用失效、缓存无 TTL/防击穿、写操作无幂等、外部调用无超时、以及下方 \`reviewGuardrails\` 红线。`,
-    `3. **需求契约完整度与边界态闭环（20分）**：后端核查正常/空值\`NotFound\`/并发幂等/下游超时与统一错误码；前端核查 Loading/Empty/Error/Normal 四态；库/CLI 核查边界输入与资源释放。`,
-    `4. **类型安全、边界校验与代码健壮性纪律（15分）**：边界统一校验；Java 禁裸 \`Map<String,Object>\` 透传领域对象、禁直接暴露 DO、禁空 \`catch\` 吞异常、检查 NPE；TS 禁 \`any\`/裸 \`as\`；Go 禁忽略 \`error\`；Python 边界类型与异步阻塞检查。`,
-    `5. **有界集成验证（15分）**：采信下方 Pre-Verify 结果（若未提供或显示失败则如实扣分并在裁决中指出）。`,
+    `## 五项门禁（满分 100）`,
+    `1. **复用与演进（25分）**：优先扩展既有能力，阻止平行重复实现；清理废弃入口并迁移调用方（必要兼容入口须委托唯一实现）。`,
+    `2. **架构与可靠性（25分）**：深模块抽象与单向依赖；数据访问放大（N+1/索引/深分页）、事务边界（事务内禁外部网络 IO）与原子一致性；缓存/并发/超时/幂等及下方项目红线。`,
+    `3. **需求与边界（20分）**：逐条核对验收条件，覆盖适用的空态、异常、超时、重试、并发与兼容边界。`,
+    `4. **输入与健壮性（15分）**：边界解析校验、状态表达、错误传播、资源生命周期与失败恢复，遵循项目既有语言与框架约定。`,
+    `5. **有界集成验证（15分）**：采信下方验证证据；若缺失、范围不全或失败则如实扣分并在裁决中指出。`,
     ``,
-    `## 项目画像与定制红线`,
+    `## 项目画像与强制约束`,
     profileSummary,
     `### \`.agents/forge.json -> reviewGuardrails\``,
     guardrails,
     ``,
-    `## 已执行的构建与测试验证摘要（Pre-Verify）`,
-    opts.verifySummary ? opts.verifySummary : '（未传入验证摘要；请在报告第 5 项说明尚未确认有界集成验证状态。）'
+    `## 验证证据（Pre-Verify）`,
+    opts.verifySummary ? opts.verifySummary : '（未传入验证摘要；请在验证项说明尚未确认有界集成验证状态。）'
   ];
 
   if (specText) {
@@ -935,7 +1069,7 @@ function buildReviewPrompt({
       diffStat ? `\n${diffStat}` : '',
       '```',
       '',
-      '## 代码 Diff（含 Committed / Staged / Unstaged 作用域标注）',
+      '## 代码 Diff（含作用域标注）',
       diffText ? `\`\`\`diff\n${diffText}\n\`\`\`` : '_无已追踪文件 Diff（仅检查下方新增未追踪文件）。_'
     );
     if (untracked.text) {
@@ -948,12 +1082,17 @@ function buildReviewPrompt({
 
 function main() {
   const opts = parseArgs(process.argv.slice(2));
-  const round = opts.round === '2' ? '2' : '1';
-  const repoRoot = path.resolve(opts.repoRoot || process.cwd());
-  if (!fs.existsSync(repoRoot) || !fs.statSync(repoRoot).isDirectory()) {
-    console.error(`[review_with_codex] Directory not found: ${repoRoot}`);
+  if (opts.round !== '1' && opts.round !== '2') {
+    console.error(`[review_with_codex] Invalid --round value "${opts.round}" (expected 1 or 2).`);
     process.exit(1);
   }
+  const round = opts.round;
+  const rawRepoRoot = path.resolve(opts.repoRoot || process.cwd());
+  if (!fs.existsSync(rawRepoRoot) || !fs.statSync(rawRepoRoot).isDirectory()) {
+    console.error(`[review_with_codex] Directory not found: ${rawRepoRoot}`);
+    process.exit(1);
+  }
+  const repoRoot = fs.realpathSync(rawRepoRoot);
 
   if (opts.hasSpec && !opts.spec.trim()) {
     console.error('[review_with_codex] Explicit --spec flag cannot have an empty value.');
@@ -1035,20 +1174,21 @@ function main() {
   const maxDiffChars = Math.max(5000, Number(opts.maxDiffChars || reviewCfg.codexMaxDiffChars || 100000) || 100000);
 
   const specPath = resolveOptionalPath(repoRoot, opts.spec);
-  const packetPath = resolveOptionalPath(repoRoot, opts.packet);
-  const emitPacketPath = resolveOptionalPath(repoRoot, opts.emitPacket);
+  const packetPath = normalizePathWithRealParent(resolveOptionalPath(repoRoot, opts.packet));
+  const emitPacketPath = normalizePathWithRealParent(resolveOptionalPath(repoRoot, opts.emitPacket));
 
   const omittedReasons = [];
   const substantiveOmissions = [];
 
-  const specRes = specPath ? readRegularFileSafe(specPath, 6000) : null;
+  const specMaxChars = Math.max(30000, Math.floor(maxDiffChars * 0.3));
+  const specRes = specPath ? readRegularFileSafe(specPath, specMaxChars) : null;
   if (opts.hasSpec) {
     if (!specRes || !specRes.exists || specRes.skippedReason || !specRes.text || !specRes.text.trim()) {
       console.error(`[review_with_codex] Cannot read explicit --spec file "${opts.spec}" (${specRes?.skippedReason || (specRes?.exists ? 'empty' : 'not found')}).`);
       process.exit(1);
     }
     if (specRes.truncated) {
-      const msg = 'spec truncated at 6000 chars';
+      const msg = `spec truncated at ${specMaxChars} chars`;
       omittedReasons.push(msg);
       substantiveOmissions.push(msg);
     }
@@ -1058,7 +1198,9 @@ function main() {
   const expectedSnapshotDigest = opts.hasSnapshot ? opts.snapshot.trim().toLowerCase() : '';
   let packetRes = null;
   if (opts.hasPacket) {
-    const packetReadCap = inGitRepo ? Math.min(maxDiffChars + 300000, 2 * 1024 * 1024) : maxDiffChars;
+    const packetReadCap = inGitRepo
+      ? Math.min(Math.max(maxDiffChars * 2 + 200000, 500000), 10 * 1024 * 1024)
+      : maxDiffChars;
     packetRes = readRegularFileSafe(packetPath, packetReadCap);
     if (!packetRes || !packetRes.exists || packetRes.skippedReason || !packetRes.text || !packetRes.text.trim()) {
       console.error(`[review_with_codex] Cannot read explicit --packet file "${opts.packet}" (${packetRes?.skippedReason || (packetRes?.exists ? 'empty' : 'not found')}).`);
@@ -1066,18 +1208,18 @@ function main() {
     }
   }
 
-  const pitfallsRes = readRegularFileSafe(path.join(repoRoot, '.agents', 'wiki', 'PITFALLS.md'), 4000, {
+  const pitfallsRes = readRegularFileSafe(path.join(repoRoot, '.agents', 'wiki', 'PITFALLS.md'), 12000, {
     repoRoot,
     enforceInsideRepo: true
   });
-  if (pitfallsRes.truncated) omittedReasons.push('PITFALLS.md truncated at 4000 chars');
+  if (pitfallsRes.truncated) omittedReasons.push('PITFALLS.md truncated at 12000 chars');
   if (pitfallsRes.skippedReason) omittedReasons.push(`PITFALLS.md skipped (${pitfallsRes.skippedReason})`);
 
-  const patternsRes = readRegularFileSafe(path.join(repoRoot, '.agents', 'wiki', 'SYSTEM_PATTERNS.md'), 4000, {
+  const patternsRes = readRegularFileSafe(path.join(repoRoot, '.agents', 'wiki', 'SYSTEM_PATTERNS.md'), 12000, {
     repoRoot,
     enforceInsideRepo: true
   });
-  if (patternsRes.truncated) omittedReasons.push('SYSTEM_PATTERNS.md truncated at 4000 chars');
+  if (patternsRes.truncated) omittedReasons.push('SYSTEM_PATTERNS.md truncated at 12000 chars');
   if (patternsRes.skippedReason) omittedReasons.push(`SYSTEM_PATTERNS.md skipped (${patternsRes.skippedReason})`);
 
   const specText = specRes?.text || null;
@@ -1182,6 +1324,14 @@ function main() {
         activeSnapshotDigest = fresh.snapshotDigest;
         omittedReasons.push(...fresh.omittedReasons);
         substantiveOmissions.push(...fresh.substantiveOmissions);
+
+        if (emptyDiff && !opts.dryRun) {
+          console.error(
+            '[review_with_codex] No diff or untracked changes found against base. ' +
+              'If changes are already committed, pass --base=<baseline-sha>.'
+          );
+          process.exit(1);
+        }
       } else {
         if (opts.hasSnapshot) {
           console.error(`[review_with_codex] --snapshot requires a Git repository: ${repoRoot}`);
@@ -1288,8 +1438,8 @@ function main() {
     diffStat,
     diffText,
     untracked,
-    hasOmittedContext,
-    omittedReasons
+    omittedReasons,
+    substantiveOmissions
   });
 
   if (opts.dryRun) {
@@ -1367,7 +1517,7 @@ function main() {
 
     if (res.error) {
       console.error(`[review_with_codex] Failed running codex: ${res.error.message}`);
-      process.exitCode = 1;
+      process.exitCode = 2;
       return;
     }
 
@@ -1375,13 +1525,13 @@ function main() {
     if (res.status !== 0) {
       const errTail = (res.stderr || res.stdout || '').trim().slice(-1500);
       console.error(`[review_with_codex] Codex exited with code ${res.status}:\n${errTail}`);
-      process.exitCode = res.status || 1;
+      process.exitCode = 2;
       return;
     }
     if (!report) {
       const errTail = (res.stderr || res.stdout || '').trim().slice(-1500);
       console.error(`[review_with_codex] Codex returned an empty review output.\n${errTail}`);
-      process.exitCode = 1;
+      process.exitCode = 2;
       return;
     }
 

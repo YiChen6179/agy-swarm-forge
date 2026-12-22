@@ -3,23 +3,73 @@
  * find_gold_repos.mjs
  * Queries GitHub API for high-signal, actively maintained production repositories
  * while filtering out awesome-lists, tutorials, demos, starters, and stale repos.
- * Usage: node find_gold_repos.mjs "<keywords>" [--lang=Java|Go|Python|TypeScript] [--limit=6]
+ * Usage: node find_gold_repos.mjs "<keywords>" [--lang <Lang> | --lang=<Lang>] [--limit <1-15> | --limit=<1-15>]
  */
+
+const USAGE = 'Usage: node find_gold_repos.mjs "<domain or pattern keywords>" [--lang <Language> | --lang=<Language>] [--limit <1-15> | --limit=<1-15>]';
 
 const args = process.argv.slice(2);
 const queryParts = [];
 let lang = '';
 let limit = 6;
+let endOfOptions = false;
 
-for (const arg of args) {
-  if (arg.startsWith('--lang=')) lang = arg.slice('--lang='.length).trim();
-  else if (arg.startsWith('--limit=')) limit = Math.max(1, Math.min(15, Number(arg.slice('--limit='.length)) || 6));
-  else queryParts.push(arg);
+function parseLimit(raw) {
+  const num = Number(raw);
+  if (!raw || !Number.isFinite(num) || !Number.isInteger(num) || num < 1) {
+    console.error(`[find_gold_repos] Invalid --limit value: ${raw}`);
+    process.exit(1);
+  }
+  return Math.max(1, Math.min(15, num));
+}
+
+for (let i = 0; i < args.length; i++) {
+  const arg = args[i];
+  if (endOfOptions) {
+    queryParts.push(arg);
+    continue;
+  }
+  if (arg === '--') {
+    endOfOptions = true;
+  } else if (arg === '--help' || arg === '-h') {
+    console.log(USAGE);
+    process.exit(0);
+  } else if (arg.startsWith('--lang=')) {
+    lang = arg.slice('--lang='.length).trim();
+    if (!lang) {
+      console.error('[find_gold_repos] Missing value for --lang');
+      process.exit(1);
+    }
+  } else if (arg === '--lang') {
+    const next = args[i + 1];
+    if (!next || next.startsWith('-')) {
+      console.error('[find_gold_repos] Missing value for --lang');
+      process.exit(1);
+    }
+    lang = next.trim();
+    i++;
+  } else if (arg.startsWith('--limit=')) {
+    limit = parseLimit(arg.slice('--limit='.length).trim());
+  } else if (arg === '--limit') {
+    const next = args[i + 1];
+    if (!next || next.startsWith('-')) {
+      console.error('[find_gold_repos] Missing value for --limit');
+      process.exit(1);
+    }
+    limit = parseLimit(next.trim());
+    i++;
+  } else if (arg.startsWith('-')) {
+    console.error(`[find_gold_repos] Unknown argument: ${arg}`);
+    console.error(USAGE);
+    process.exit(1);
+  } else {
+    queryParts.push(arg);
+  }
 }
 
 const rawQuery = queryParts.join(' ').trim();
 if (!rawQuery) {
-  console.error('Usage: node find_gold_repos.mjs "<domain or pattern keywords>" [--lang=Java] [--limit=6]');
+  console.error(USAGE);
   process.exit(1);
 }
 
@@ -44,13 +94,18 @@ const SLOP_NAME_RE = /(^awesome-|-awesome$|-tutorial|-demo$|-starter$|-boilerpla
 const SLOP_DESC_RE = /\b(awesome list|curated list|tutorial series|youtube tutorial|udemy|bootcamp|homework|my first|practice repo)\b/i;
 
 const KNOWN_GOLD_ORGS = new Set([
-  // Multi-language production engineering orgs
-  'spring-projects', 'apache', 'netflix', 'square', 'golang', 'kubernetes',
-  'tiangolo', 'pydantic', 'tokio-rs', 'hashicorp',
-  // TypeScript / Web ecosystem orgs
-  'vercel', 'supabase', 'drizzle-team', 'honojs', 'calcom', 'dubinc',
-  'triggerdotdev', 'medusajs', 'makeplane', 'TanStack', 'trpc', 'colinhacks',
-  'upstash', 'cloudflare', 'biomejs', 'vitest-dev', 'fastify'
+  // Java / JVM
+  'spring-projects', 'apache', 'netflix', 'square', 'netty', 'google',
+  // Go / Cloud-Native
+  'golang', 'kubernetes', 'hashicorp', 'prometheus', 'etcd-io', 'grpc',
+  // Python
+  'tiangolo', 'pydantic', 'sqlalchemy', 'astral-sh', 'psf', 'django',
+  // Rust / Systems
+  'tokio-rs', 'serde-rs', 'hyperium', 'rust-lang', 'tikv',
+  // C / C++
+  'llvm', 'abseil', 'fmtlib', 'nlohmann', 'facebook', 'protocolbuffers', 'libuv',
+  // TypeScript / Web
+  'vercel', 'cloudflare', 'honojs', 'drizzle-team', 'TanStack', 'vitest-dev', 'supabase', 'fastify'
 ]);
 
 async function ghGet(url) {
