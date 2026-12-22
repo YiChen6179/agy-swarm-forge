@@ -507,8 +507,8 @@ const forgeProfile = {
     quotaFallbackModel: 'gemini-4-carbon-high',
     preVerifyWithFlash: true,
     claudeMaxRounds: 1,
-    codexModel: 'gpt-6.2-sol',
-    codexReasoningEffort: 'medium',
+    codexModel: 'gpt-6.3-astra',
+    codexReasoningEffort: 'high',
     codexServiceTier: 'default',
     codexMaxRounds: 1,
     codexTimeoutSec: 300
