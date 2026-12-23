@@ -28,34 +28,34 @@ description: >-
 | 角色 | 默认模型 | 工作区 | 职责 |
 | :--- | :--- | :--- | :--- |
 | `coordinator` | 当前会话 | 主工作区 | 切片、调度、整合、仲裁 |
-| `scout` | `gemini-3.8-flash-medium` | `inherit` | 查复用、调用方及高风险边界 |
-| `author-<slice>` | `gemini-4-hydrogen-high` | `share` / `inherit` | 常规实现与领域测试 |
-| `author-<core>` | `gemini-4-neon-high` | `share` / `inherit` | 核心抽象、数据一致性及复杂并发 |
+| `scout` | `gemini-helium-high` | `inherit` | 查复用、调用方及高风险边界 |
+| `author-<slice>` | `gemini-helium-xhigh` | `share` / `inherit` | 常规实现与领域测试 |
+| `author-<core>` | `gemini-4-neon-xhigh` | `share` / `inherit` | 核心抽象、数据一致性及复杂并发 |
 | `reviewer` | 按审查策略 | `inherit` | 执行 `strict-review` |
-| `wiki` | `gemini-3.8-flash-medium` | `inherit` | PASS 后执行 `repo-wiki` |
+| `wiki` | `gemini-helium-high` | `inherit` | PASS 后执行 `repo-wiki` |
 
 多作者使用 `share` 隔离工作区，单作者可用 `inherit`。
 按需创建角色，避免无意义并发。审查始终独立于作者。
 
 ### 审查策略
 
-以 `.agents/forge.json -> review.strategy` 为准，缺省为 `codex-cli`。各策略模型优先读取 `.agents/forge.json -> review` 中的 `defaultReviewerModel` / `highRiskReviewerModel` / `quotaFallbackModel`，缺省依次回退至 `gemini-4-neon-high` / `claude-sonnet-5-5-high` / `gemini-4-carbon-high`。
+以 `.agents/forge.json -> review.strategy` 为准，缺省为 `codex-cli`。各策略模型优先读取 `.agents/forge.json -> review` 中的 `defaultReviewerModel` / `highRiskReviewerModel` / `quotaFallbackModel`，缺省依次回退至 `gemini-4-carbon-high` / `claude-sonnet-5-5-high` / `gemini-4-neon-xhigh`。
 
 | 策略 | 常规任务 | 高风险任务 |
 | :--- | :--- | :--- |
 | `codex-cli` | Codex | Codex |
-| `tiered-codex` | 常规模型（Neon） | Codex |
-| `tiered` | 常规模型（Neon） | 高风险模型（Claude） |
-| `gemini-only` | 常规模型（Neon） | 回退模型（Carbon） |
+| `tiered-codex` | 常规模型（Carbon） | Codex |
+| `tiered` | 常规模型（Carbon） | 高风险模型（Claude） |
+| `gemini-only` | 常规模型（Carbon） | 回退模型（Neon） |
 
 高风险包括高影响共享底座、复杂事务与并发、鉴权、计费及项目声明的关键路径。
 用户明确指定审查模型时优先遵循其要求。
 
-- **Codex**：由 `gemini-4-neon-medium` 调度本机 Codex CLI，模型与推理参数优先读取 `review.codexModel` / `codexReasoningEffort` / `codexServiceTier` / `codexTimeoutSec`。
-- **常规 / 回退模型（Neon / Carbon）**：优先读取 `review.defaultReviewerModel`（缺省 `gemini-4-neon-high`）与 `review.quotaFallbackModel`（缺省 `gemini-4-carbon-high`）。
+- **Codex**：由 `gemini-helium-high` 调度本机 Codex CLI，模型与推理参数优先读取 `review.codexModel` / `codexReasoningEffort` / `codexServiceTier` / `codexTimeoutSec`。
+- **常规 / 回退模型（Carbon / Neon）**：优先读取 `review.defaultReviewerModel`（缺省 `gemini-4-carbon-high`）与 `review.quotaFallbackModel`（缺省 `gemini-4-neon-xhigh`）。
 - **高风险模型（Claude）**：优先读取 `review.highRiskReviewerModel`（缺省 `claude-sonnet-5-5-high`），仅显式指定时使用 `claude-opus-5-5-high`。启用 `preVerifyWithFlash` 时由 `scout` 预检，提供精简的验证证据与变更摘要。
-- **复核**：`codexMaxRounds` / `claudeMaxRounds` 缺省为 1。外部审查轮次用尽后，由独立的 `reviewer-r2` 使用常规模型（`defaultReviewerModel`，缺省 `gemini-4-neon-high`）复核。
-- **不可用**：仅当外部审查服务不可用（`review_with_codex.mjs` 退出码 `2` 或配额/服务中断）时，常规任务回退 `defaultReviewerModel`（缺省 `gemini-4-neon-high`），高风险任务回退 `quotaFallbackModel`（缺省 `gemini-4-carbon-high`），并说明原因。用户明确要求特定模型且不允许替代时，报告阻塞。
+- **复核**：`codexMaxRounds` / `claudeMaxRounds` 缺省为 1。外部审查轮次用尽后，由独立的 `reviewer-r2` 使用常规模型（`defaultReviewerModel`，缺省 `gemini-4-carbon-high`）复核。
+- **不可用**：仅当外部审查服务不可用（`review_with_codex.mjs` 退出码 `2` 或配额/服务中断）时，常规任务回退 `defaultReviewerModel`（缺省 `gemini-4-carbon-high`），高风险任务回退 `quotaFallbackModel`（缺省 `gemini-4-neon-xhigh`），并说明原因。用户明确要求特定模型且不允许替代时，报告阻塞。
 
 所有审查路径执行同一份 `strict-review` 门禁。
 验证失败、快照漂移、完整性错误（退出码 `1`）与有效的负面裁决不得通过切换模型绕过。

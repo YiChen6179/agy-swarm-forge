@@ -142,11 +142,11 @@ The default `codex-cli` strategy pairs Gemini 4 builders with an independent Ope
 | Role | Model | Responsibility |
 | :--- | :--- | :--- |
 | `coordinator` | Active session model | Coordinate slicing, integration, and escalation |
-| `scout` | `gemini-3.8-flash-medium` | Identify existing capabilities and affected callers |
-| `author-<slice>` | `gemini-4-hydrogen-high` | Implement scoped changes and local L1 verification |
-| `author-<core>` | `gemini-4-neon-high` | Handle core abstractions, transactions, and complex concurrency |
-| `reviewer` | `gemini-4-neon-medium` shell + Codex CLI (`gpt-6.3-astra` / `high`); Round 2 via `gemini-4-neon-high` | Run L2 verification, enforce snapshot integrity, and issue read-only verdicts |
-| `wiki` | `gemini-3.8-flash-medium` | Update repository knowledge after `PASS` |
+| `scout` | `gemini-helium-high` | Identify existing capabilities and affected callers |
+| `author-<slice>` | `gemini-helium-xhigh` | Implement scoped changes and local L1 verification |
+| `author-<core>` | `gemini-4-neon-xhigh` | Handle core abstractions, transactions, and complex concurrency |
+| `reviewer` | `gemini-helium-high` shell + Codex CLI (`gpt-6.3-astra` / `high`); Round 2 via `gemini-4-carbon-high` | Run L2 verification, enforce snapshot integrity, and issue read-only verdicts |
+| `wiki` | `gemini-helium-high` | Update repository knowledge after `PASS` |
 
 `review_with_codex.mjs` invokes `codex exec -s read-only --ephemeral` with explicit exit codes: `0` for valid verdicts, `2` for service unavailability (fallback allowed), and `1` for snapshot drift, truncation gates, or integrity failures (fallback forbidden).
 

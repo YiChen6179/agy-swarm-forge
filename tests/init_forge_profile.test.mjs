@@ -49,6 +49,8 @@ test('detects polyglot monorepo subprojects and scaffolds language-agnostic wiki
     const forge = JSON.parse(fs.readFileSync(path.join(dir, '.agents', 'forge.json'), 'utf8'));
     assert.equal('optionalScanners' in forge, false);
     assert.deepEqual(forge.languages.sort(), ['go', 'java', 'python', 'rust']);
+    assert.equal(forge.review.defaultReviewerModel, 'gemini-4-carbon-high');
+    assert.equal(forge.review.quotaFallbackModel, 'gemini-4-neon-xhigh');
     assert.equal(forge.review.codexModel, 'gpt-6.3-astra');
     assert.equal(forge.review.codexReasoningEffort, 'high');
 

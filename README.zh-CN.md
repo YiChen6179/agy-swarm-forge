@@ -142,11 +142,11 @@ node skills/repo-wiki/scripts/init_forge_profile.mjs /absolute/path/to/project -
 | 角色 | 模型 | 职责 |
 | :--- | :--- | :--- |
 | `coordinator` | 当前会话模型 | 协调切片、整合与熔断决策 |
-| `scout` | `gemini-3.8-flash-medium` | 查找既有能力与受影响调用方 |
-| `author-<slice>` | `gemini-4-hydrogen-high` | 实现常规切片并执行 L1 局部验证 |
-| `author-<core>` | `gemini-4-neon-high` | 处理核心抽象、事务与复杂并发 |
-| `reviewer` | `gemini-4-neon-medium` 调度壳 + Codex CLI（`gpt-6.3-astra` / `high`）；Round 2 由 `gemini-4-neon-high` 复核 | 执行 L2 集成验证、校验快照一致性并输出只读裁决 |
-| `wiki` | `gemini-3.8-flash-medium` | 审查 `PASS` 后增量维护项目知识 |
+| `scout` | `gemini-helium-high` | 查找既有能力与受影响调用方 |
+| `author-<slice>` | `gemini-helium-xhigh` | 实现常规切片并执行 L1 局部验证 |
+| `author-<core>` | `gemini-4-neon-xhigh` | 处理核心抽象、事务与复杂并发 |
+| `reviewer` | `gemini-helium-high` 调度壳 + Codex CLI（`gpt-6.3-astra` / `high`）；Round 2 由 `gemini-4-carbon-high` 复核 | 执行 L2 集成验证、校验快照一致性并输出只读裁决 |
+| `wiki` | `gemini-helium-high` | 审查 `PASS` 后增量维护项目知识 |
 
 `review_with_codex.mjs` 通过 `codex exec -s read-only --ephemeral` 执行审查，并以退出码严格区分结果：`0` 为有效裁决，`2` 为外部服务不可用（允许按策略回退），`1` 为快照漂移、截断门禁或完整性失败（禁止回退绕过）。
 

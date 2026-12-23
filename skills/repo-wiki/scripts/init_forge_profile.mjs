@@ -846,9 +846,9 @@ const forgeProfile = {
   verify: verifyBlock,
   review: {
     strategy: 'codex-cli',
-    defaultReviewerModel: 'gemini-4-neon-high',
+    defaultReviewerModel: 'gemini-4-carbon-high',
     highRiskReviewerModel: 'claude-sonnet-5-5-high',
-    quotaFallbackModel: 'gemini-4-carbon-high',
+    quotaFallbackModel: 'gemini-4-neon-xhigh',
     preVerifyWithFlash: true,
     claudeMaxRounds: 1,
     codexModel: 'gpt-6.3-astra',
