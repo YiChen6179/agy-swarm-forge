@@ -8,7 +8,7 @@
 
 提供需求澄清、多代理交付、独立实证审查与项目知识维护能力，统一适配 Java、Go、Python、Rust、C/C++、TypeScript 及多语言混合仓库。
 
-默认使用 Gemini 4 编码，由本机 OpenAI Codex CLI 执行只读跨家族终审。
+默认采用 `tiered-codex` 分级策略：Gemini 4（Helium / Neon）编码，常规任务由 `gemini-4-carbon-high` 独立审查，高风险或显式指定时调用本机 OpenAI Codex CLI 执行只读跨家族终审。
 
 ## 快速安装
 
@@ -18,7 +18,7 @@
 ./install.sh --link
 ```
 
-使用默认 `codex-cli` 审查策略时，安装并登录 OpenAI Codex CLI：
+在默认 `tiered-codex` 高风险审查路径（或 `codex-cli` 全量模式）下，安装并登录 OpenAI Codex CLI：
 
 ```bash
 npm install -g @openai/codex
@@ -119,9 +119,9 @@ node skills/repo-wiki/scripts/init_forge_profile.mjs /absolute/path/to/project -
     "reviewerTimeoutSec": 90
   },
   "review": {
-    "strategy": "codex-cli",
+    "strategy": "tiered-codex",
     "codexModel": "gpt-6.3-astra",
-    "codexReasoningEffort": "high",
+    "codexReasoningEffort": "medium",
     "codexServiceTier": "default",
     "codexMaxRounds": 1,
     "codexTimeoutSec": 300
@@ -137,7 +137,7 @@ node skills/repo-wiki/scripts/init_forge_profile.mjs /absolute/path/to/project -
 
 ## 默认模型分工
 
-默认 `codex-cli` 策略将编码与终审交由不同模型家族承担（也可在 `.agents/forge.json` 中切换为 `tiered-codex`、`tiered` 或 `gemini-only`）。
+默认 `tiered-codex` 策略在常规任务下由 `gemini-4-carbon-high` 独立审查（零 Codex 消耗），高风险或用户点名时调用本机 OpenAI Codex CLI 跨家族终审（也可在 `.agents/forge.json` 中切换为 `codex-cli`、`tiered` 或 `gemini-only`）。
 
 | 角色 | 模型 | 职责 |
 | :--- | :--- | :--- |
@@ -145,7 +145,7 @@ node skills/repo-wiki/scripts/init_forge_profile.mjs /absolute/path/to/project -
 | `scout` | `gemini-helium-high` | 查找既有能力与受影响调用方 |
 | `author-<slice>` | `gemini-helium-xhigh` | 实现常规切片并执行 L1 局部验证 |
 | `author-<core>` | `gemini-4-neon-xhigh` | 处理核心抽象、事务与复杂并发 |
-| `reviewer` | `gemini-helium-high` 调度壳 + Codex CLI（`gpt-6.3-astra` / `high`）；Round 2 由 `gemini-4-carbon-high` 复核 | 执行 L2 集成验证、校验快照一致性并输出只读裁决 |
+| `reviewer` | 常规与 Round 2 复核：`gemini-4-carbon-high`；高风险：`gemini-helium-high` 调度壳 + Codex CLI（`gpt-6.3-astra` / `medium`） | 执行 L2 集成验证、校验快照一致性并输出只读裁决 |
 | `wiki` | `gemini-helium-high` | 审查 `PASS` 后增量维护项目知识 |
 
 `review_with_codex.mjs` 通过 `codex exec -s read-only --ephemeral` 执行审查，并以退出码严格区分结果：`0` 为有效裁决，`2` 为外部服务不可用（允许按策略回退），`1` 为快照漂移、截断门禁或完整性失败（禁止回退绕过）。

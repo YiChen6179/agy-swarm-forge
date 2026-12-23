@@ -49,10 +49,11 @@ test('detects polyglot monorepo subprojects and scaffolds language-agnostic wiki
     const forge = JSON.parse(fs.readFileSync(path.join(dir, '.agents', 'forge.json'), 'utf8'));
     assert.equal('optionalScanners' in forge, false);
     assert.deepEqual(forge.languages.sort(), ['go', 'java', 'python', 'rust']);
+    assert.equal(forge.review.strategy, 'tiered-codex');
     assert.equal(forge.review.defaultReviewerModel, 'gemini-4-carbon-high');
     assert.equal(forge.review.quotaFallbackModel, 'gemini-4-neon-xhigh');
     assert.equal(forge.review.codexModel, 'gpt-6.3-astra');
-    assert.equal(forge.review.codexReasoningEffort, 'high');
+    assert.equal(forge.review.codexReasoningEffort, 'medium');
 
     const goSub = forge.verify.subprojects.find((s) => s.buildTool === 'go');
     assert.ok(goSub, 'go subproject detected');
@@ -86,8 +87,8 @@ test('--force safely preserves custom review config and reviewGuardrails while -
     const forgePath = path.join(dir, '.agents', 'forge.json');
     const patternsPath = path.join(dir, '.agents', 'wiki', 'SYSTEM_PATTERNS.md');
     const forge = JSON.parse(fs.readFileSync(forgePath, 'utf8'));
-    forge.review.strategy = 'tiered-codex';
-    forge.review.codexReasoningEffort = 'medium';
+    forge.review.strategy = 'codex-cli';
+    forge.review.codexReasoningEffort = 'high';
     forge.reviewGuardrails = ['NO_UNBOUNDED_GOROUTINES'];
     forge.optionalScanners = { tsAstGraph: true };
     fs.writeFileSync(forgePath, JSON.stringify(forge, null, 2));
@@ -100,7 +101,7 @@ test('--force safely preserves custom review config and reviewGuardrails while -
     const out = JSON.parse(res.stdout);
     assert.equal(out.forgeJsonUpdated, true);
     assert.equal(out.preservedUserConfig, true);
-    assert.equal(out.detected.reviewStrategy, 'tiered-codex');
+    assert.equal(out.detected.reviewStrategy, 'codex-cli');
 
     // Conflicting --force --reset must fail cleanly
     const conflict = runInit(dir, ['--force', '--reset']);
@@ -109,8 +110,8 @@ test('--force safely preserves custom review config and reviewGuardrails while -
 
     const merged = JSON.parse(fs.readFileSync(forgePath, 'utf8'));
     assert.deepEqual(merged.infra, ['redis']);
-    assert.equal(merged.review.strategy, 'tiered-codex');
-    assert.equal(merged.review.codexReasoningEffort, 'medium');
+    assert.equal(merged.review.strategy, 'codex-cli');
+    assert.equal(merged.review.codexReasoningEffort, 'high');
     assert.deepEqual(merged.reviewGuardrails, ['NO_UNBOUNDED_GOROUTINES']);
     assert.equal('optionalScanners' in merged, false);
     assert.match(fs.readFileSync(patternsPath, 'utf8'), /Keep me intact/);
@@ -127,7 +128,8 @@ test('--force safely preserves custom review config and reviewGuardrails while -
     const resetOut = JSON.parse(res.stdout);
     assert.equal(resetOut.forgeJsonReset, true);
     const resetForge = JSON.parse(fs.readFileSync(forgePath, 'utf8'));
-    assert.equal(resetForge.review.strategy, 'codex-cli');
+    assert.equal(resetForge.review.strategy, 'tiered-codex');
+    assert.equal(resetForge.review.codexReasoningEffort, 'medium');
     assert.deepEqual(resetForge.reviewGuardrails, []);
     assert.match(fs.readFileSync(patternsPath, 'utf8'), /Keep me intact/);
   } finally {

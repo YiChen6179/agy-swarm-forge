@@ -845,14 +845,14 @@ const forgeProfile = {
   grillFocus,
   verify: verifyBlock,
   review: {
-    strategy: 'codex-cli',
+    strategy: 'tiered-codex',
     defaultReviewerModel: 'gemini-4-carbon-high',
     highRiskReviewerModel: 'claude-sonnet-5-5-high',
     quotaFallbackModel: 'gemini-4-neon-xhigh',
     preVerifyWithFlash: true,
     claudeMaxRounds: 1,
     codexModel: 'gpt-6.3-astra',
-    codexReasoningEffort: 'high',
+    codexReasoningEffort: 'medium',
     codexServiceTier: 'default',
     codexMaxRounds: 1,
     codexTimeoutSec: 300

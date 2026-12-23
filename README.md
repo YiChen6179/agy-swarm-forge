@@ -8,7 +8,7 @@
 
 It provides requirements clarification, multi-agent delivery, independent evidence-based review, and repository knowledge management across Java, Go, Python, Rust, C/C++, TypeScript, and polyglot repositories.
 
-The default configuration uses Gemini 4 for implementation and the local OpenAI Codex CLI for read-only, cross-family review.
+The default `tiered-codex` configuration uses Gemini 4 (Helium / Neon) for implementation, `gemini-4-carbon-high` for standard independent review, and the local OpenAI Codex CLI for high-risk or explicitly requested cross-family review.
 
 ## Quick Start
 
@@ -18,7 +18,7 @@ From the plugin repository root, install or symlink the plugin:
 ./install.sh --link
 ```
 
-For the default `codex-cli` review strategy, install and authenticate the OpenAI Codex CLI:
+For high-risk cross-family review under the default `tiered-codex` strategy (or full `codex-cli` mode), install and authenticate the OpenAI Codex CLI:
 
 ```bash
 npm install -g @openai/codex
@@ -119,9 +119,9 @@ Example `.agents/forge.json` excerpt:
     "reviewerTimeoutSec": 90
   },
   "review": {
-    "strategy": "codex-cli",
+    "strategy": "tiered-codex",
     "codexModel": "gpt-6.3-astra",
-    "codexReasoningEffort": "high",
+    "codexReasoningEffort": "medium",
     "codexServiceTier": "default",
     "codexMaxRounds": 1,
     "codexTimeoutSec": 300
@@ -137,7 +137,7 @@ Match verification commands, test selection, and timeouts to the repository's ac
 
 ## Default Model Roles
 
-The default `codex-cli` strategy pairs Gemini 4 builders with an independent OpenAI Codex CLI reviewer (other strategies configurable in `.agents/forge.json`: `tiered-codex`, `tiered`, `gemini-only`).
+The default `tiered-codex` strategy uses `gemini-4-carbon-high` for routine reviews (zero Codex quota) and escalates high-risk or explicitly requested reviews to the local OpenAI Codex CLI (other strategies configurable in `.agents/forge.json`: `codex-cli`, `tiered`, `gemini-only`).
 
 | Role | Model | Responsibility |
 | :--- | :--- | :--- |
@@ -145,7 +145,7 @@ The default `codex-cli` strategy pairs Gemini 4 builders with an independent Ope
 | `scout` | `gemini-helium-high` | Identify existing capabilities and affected callers |
 | `author-<slice>` | `gemini-helium-xhigh` | Implement scoped changes and local L1 verification |
 | `author-<core>` | `gemini-4-neon-xhigh` | Handle core abstractions, transactions, and complex concurrency |
-| `reviewer` | `gemini-helium-high` shell + Codex CLI (`gpt-6.3-astra` / `high`); Round 2 via `gemini-4-carbon-high` | Run L2 verification, enforce snapshot integrity, and issue read-only verdicts |
+| `reviewer` | Routine & Round 2: `gemini-4-carbon-high`; High-risk: `gemini-helium-high` shell + Codex CLI (`gpt-6.3-astra` / `medium`) | Run L2 verification, enforce snapshot integrity, and issue read-only verdicts |
 | `wiki` | `gemini-helium-high` | Update repository knowledge after `PASS` |
 
 `review_with_codex.mjs` invokes `codex exec -s read-only --ephemeral` with explicit exit codes: `0` for valid verdicts, `2` for service unavailability (fallback allowed), and `1` for snapshot drift, truncation gates, or integrity failures (fallback forbidden).

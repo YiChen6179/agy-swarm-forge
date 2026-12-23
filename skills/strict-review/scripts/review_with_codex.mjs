@@ -53,7 +53,7 @@ function parseArgs(argv) {
       console.log(
         'Usage: node review_with_codex.mjs [repoRoot] [--spec=path] [--packet=path | --emit-packet=path] ' +
           '[--base=ref] [--snapshot=<sha256> | --print-snapshot] [--round=1|2] [--verify-summary="..."] ' +
-          '[--model=id] [--effort=high] [--service-tier=default|priority|flex|inherit] [--timeout=300] ' +
+          '[--model=id] [--effort=medium] [--service-tier=default|priority|flex|inherit] [--timeout=300] ' +
           '[--max-diff-chars=100000] [--dry-run]'
       );
       process.exit(0);
@@ -1168,7 +1168,7 @@ function main() {
 
   const reviewCfg = forge?.review || {};
   const model = opts.model || reviewCfg.codexModel || 'gpt-6.3-astra';
-  const effort = opts.effort || reviewCfg.codexReasoningEffort || 'high';
+  const effort = opts.effort || reviewCfg.codexReasoningEffort || 'medium';
   const serviceTier = opts.serviceTier || reviewCfg.codexServiceTier || 'default';
   const timeoutSec = Math.max(15, Number(opts.timeout || reviewCfg.codexTimeoutSec || 300) || 300);
   const maxDiffChars = Math.max(5000, Number(opts.maxDiffChars || reviewCfg.codexMaxDiffChars || 100000) || 100000);

@@ -11,7 +11,7 @@ description: >-
 主控负责分工、依赖、仲裁与交付。
 作者负责实现，独立审查者负责裁决。禁止作者自审。
 
-默认使用 Gemini 4 编码，由本机 Codex CLI 跨家族只读终审。
+默认采用 `tiered-codex` 分级审查：Gemini 4（Helium / Neon）编码，常规任务由 Carbon 独立只读审查，高风险或显式指定时调用本机 Codex CLI 跨家族终审。
 
 ## 1. 建立交付上下文
 
@@ -39,7 +39,7 @@ description: >-
 
 ### 审查策略
 
-以 `.agents/forge.json -> review.strategy` 为准，缺省为 `codex-cli`。各策略模型优先读取 `.agents/forge.json -> review` 中的 `defaultReviewerModel` / `highRiskReviewerModel` / `quotaFallbackModel`，缺省依次回退至 `gemini-4-carbon-high` / `claude-sonnet-5-5-high` / `gemini-4-neon-xhigh`。
+以 `.agents/forge.json -> review.strategy` 为准，缺省为 `tiered-codex`。各策略模型优先读取 `.agents/forge.json -> review` 中的 `defaultReviewerModel` / `highRiskReviewerModel` / `quotaFallbackModel`，缺省依次回退至 `gemini-4-carbon-high` / `claude-sonnet-5-5-high` / `gemini-4-neon-xhigh`。
 
 | 策略 | 常规任务 | 高风险任务 |
 | :--- | :--- | :--- |
